@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão sem prefixo v (ex.: 1.0.1)'
+        description: 'Versão sem prefixo v (ex.: 1.0.2)'
         required: true
         type: string
 
@@ -22,7 +22,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Informe uma versão válida, como 1.0.1 ou 1.0.1-rc.1" >&2
+            echo "Informe uma versão válida, como 1.0.2 ou 1.0.2-rc.1" >&2
             exit 1
           fi
 
@@ -67,8 +67,15 @@ jobs:
             --arg chat_id "$TELEGRAM_CHANNEL_ID" \
             --arg text "$message" \
             '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
-          response="$(curl --fail --silent --show-error --retry 3 \
+
+          response="$(curl --silent --show-error --retry 3 \
             --request POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
             --header "Content-Type: application/json" \
             --data "$payload")"
-          echo "$response" | jq -e '.ok == true' >/dev/null
+
+          if ! echo "$response" | jq -e '.ok == true' >/dev/null; then
+            echo "$response" | jq -r '"Telegram API error \(.error_code // "unknown"): \(.description // "sem descrição")"' >&2
+            exit 1
+          fi
+
+          echo "Anúncio publicado no canal."
