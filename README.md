@@ -28,4 +28,8 @@ Requires JDK 17 or newer and Android SDK Platform 37 / Build Tools 37.0.0.
 ./gradlew assembleDebug
 ```
 
-The present scaffold only opens a document picker. Installation backends and the ADB, Shizuku, root, and Magisk flows are not implemented yet.
+The first preparation flow validates raw and gzip images, places them in app-specific external storage, and generates the ADB command documented by AOSP. The command can be copied from the screen. ZIP package preparation and direct Shizuku, root, and Magisk execution are still planned.
+
+## Releases
+
+In GitHub Actions, run **Build and publish release** and enter a version such as `1.0.0`. The workflow builds a debug APK, creates the matching `v1.0.0` tag, and publishes a GitHub Release with generated notes. This APK is debug-signed, not a production-signed store build.

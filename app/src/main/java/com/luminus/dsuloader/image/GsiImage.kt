@@ -7,6 +7,7 @@ data class GsiImage(
     val displayName: String,
     val container: Container,
     val partitions: List<String>,
+    val systemImageSizeBytes: Long? = null,
 ) {
     enum class Container { RAW_IMAGE, GZIP_IMAGE, DSU_ARCHIVE }
 }
