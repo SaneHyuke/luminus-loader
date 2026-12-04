@@ -28,7 +28,7 @@ Requires JDK 17 or newer and Android SDK Platform 37 / Build Tools 37.0.0.
 ./gradlew assembleDebug
 ```
 
-The first preparation flow validates raw and gzip images, places them in app-specific external storage, and generates the ADB command documented by AOSP. The command can be copied from the screen. ZIP package preparation and direct Shizuku, root, and Magisk execution are still planned.
+The app includes an original LUMINUS visual identity with an Android adaptive launcher icon, a Portuguese home screen, image status, ADB setup steps, and a command panel. The first preparation flow validates raw and gzip images, places them in app-specific external storage, and generates the ADB command documented by AOSP. The command can be copied from the screen. ZIP package preparation and direct Shizuku, root, and Magisk execution are still planned.
 
 ## Releases
 
