@@ -62,3 +62,28 @@ jobs:
           name: LUMINUS DSU Loader v${{ inputs.version }}
           generate_release_notes: true
           files: LUMINUS-DSU-Loader-${{ inputs.version }}-debug.apk
+
+      - name: Notify Telegram channel
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL_ID: ${{ secrets.TELEGRAM_CHANNEL_ID }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/v${{ inputs.version }}
+        run: |
+          message="$(printf '🚀 LUMINUS DSU Loader v%s foi lançado!\nBaixe o APK e veja as notas da versão:\n%s' "$RELEASE_VERSION" "$RELEASE_URL")"
+          payload="$(jq -n \
+            --arg chat_id "$TELEGRAM_CHANNEL_ID" \
+            --arg text "$message" \
+            '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
+
+          response="$(curl --silent --show-error --retry 3 \
+            --request POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+            --header "Content-Type: application/json" \
+            --data "$payload")"
+
+          if ! echo "$response" | jq -e '.ok == true' >/dev/null; then
+            echo "$response" | jq -r '"Telegram API error \(.error_code // "unknown"): \(.description // "sem descrição")"' >&2
+            exit 1
+          fi
+
+          echo "Anúncio publicado no canal."
