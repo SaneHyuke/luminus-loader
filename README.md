@@ -1,35 +1,31 @@
-# LUMINUS DSU Loader
+# LUMINUS DSU Loader 2.0
 
 **Desenvolvedor:** Sane Hyuke
 
-This is a clean Android application project. Its Kotlin and Android implementation is being written independently; the existing DSU-Sideloader application source is not copied into this project.
+O LUMINUS prepara imagens GSI `.img`, `.raw` e gzip para iniciar o Dynamic System Update (DSU). O fluxo oferece configuração de tamanhos, execução de comando via ADB ou tentativa direta com Root, interface em português, inglês e espanhol, e avisos para backup e uso temporário.
 
-## Technical basis
+## Instalação e limitações
 
-- Android Open Source Project documentation for Dynamic System Updates: https://source.android.com/docs/core/ota/dynamic-system-updates
-- AOSP Settings DSU Loader behavior and DynamicSystemInstallationService are consulted as platform references.
-- The app is planned around separate image validation, preparation, install-backend, progress, and recovery components.
+- **ADB:** copie o comando exibido e execute-o em um computador com ADB conectado ao dispositivo.
+- **Root:** o app detecta o executável `su` e solicita autorização ao gerenciador Root somente quando necessário. A execução depende de Root funcional e do DSU Loader fornecido pelo sistema.
+- O acesso ao `DynamicSystemClient` é uma API de sistema/oculta e exige permissões indisponíveis para um APK comum. O app não depende dela: tenta iniciar o DSU Loader do sistema por comando de shell (ADB ou `su`). A disponibilidade da atividade varia conforme Android/fabricante; se o comando falhar, use o modo ADB ou o DSU Loader do próprio sistema.
+- Pacotes DSU em ZIP são identificados, mas ainda não preparados para instalação.
+- O app confirma que o comando foi enviado; não acompanha progresso interno do serviço DSU. Reinicie quando o sistema solicitar. O DSU é temporário; reiniciar normalmente retorna ao sistema original.
+- O APK publicado é debug-assinado e não é uma versão de distribuição pela Play Store.
 
-The platform `DynamicSystemClient` is a hidden/System API and its install entry points require `INSTALL_DYNAMIC_SYSTEM`, so an ordinary third-party APK cannot rely on that API directly. The AOSP flow uses a system frontend or an ADB shell command. The new app will keep ADB, Shizuku, root, and Magisk as separate execution adapters rather than assuming the permission is available to the app.
+## Tamanhos
 
-## Independent implementation plan
+Os campos são exibidos em GB (1 GB = 1.073.741.824 bytes) e enviados ao sistema em bytes. O tamanho mínimo de `system` deriva do tamanho descompactado da imagem; o recomendado acrescenta 12%. O app valida os tamanhos e o espaço livre reportado pelo armazenamento do app em tempo real.
 
-1. Inspect local GSI images and DSU ZIP packages, validating partition names before extraction.
-2. Prepare images in app-owned external storage so the shell execution modes can read them.
-3. Run a generated DSU command through ADB, Shizuku, or root and stream progress into the app.
-4. Add the optional Magisk system mode and its installer module after the basic modes work.
-5. Add session controls, diagnostics, and recovery actions against AOSP DSU behavior.
+## Build e testes
 
-## Build
-
-Requires JDK 17 or newer and Android SDK Platform 37 / Build Tools 37.0.0.
+Requer JDK 17 ou superior e Android SDK Platform 37 / Build Tools 37.0.0.
 
 ```sh
+./gradlew testDebugUnitTest
 ./gradlew assembleDebug
 ```
 
-The app includes an original LUMINUS visual identity with an Android adaptive launcher icon, a Portuguese home screen, image status, ADB setup steps, and a command panel. The first preparation flow validates raw and gzip images, places them in app-specific external storage, and generates the ADB command documented by AOSP. The command can be copied from the screen. ZIP package preparation and direct Shizuku, root, and Magisk execution are still planned.
+## GitHub Actions
 
-## Releases
-
-In GitHub Actions, run **Build and publish release** and enter a version such as `1.0.0`. The workflow builds a debug APK, creates the matching `v1.0.0` tag, and publishes a GitHub Release with generated notes. This APK is debug-signed, not a production-signed store build.
+O workflow de CI gera e publica o APK debug como artefato `luminus-dsu-loader-2.0-debug`. **Build and publish release** usa `2.0` como versão padrão, cria a tag correspondente e publica o APK como artefato e anexo do GitHub Release. O `versionName` do APK permanece `2.0`.
