@@ -9,8 +9,10 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
@@ -27,6 +29,7 @@ import android.widget.Toast
 import com.luminus.dsuloader.config.SizeConfiguration
 import com.luminus.dsuloader.install.InstallCommand
 import com.luminus.dsuloader.install.InstallMode
+import com.luminus.dsuloader.install.WirelessAdbPairing
 import com.luminus.dsuloader.image.GsiImage
 import com.luminus.dsuloader.image.GsiImageInspector
 import com.luminus.dsuloader.image.ImageInspection
@@ -54,6 +57,12 @@ class MainActivity : Activity() {
     private lateinit var commandCard: LinearLayout
     private lateinit var commandText: TextView
     private lateinit var copyButton: Button
+    private lateinit var wirelessPairingPanel: LinearLayout
+    private lateinit var pairingAddressInput: EditText
+    private lateinit var pairingPortInput: EditText
+    private lateinit var pairingCodeInput: EditText
+    private lateinit var pairingStatus: TextView
+    private lateinit var pairingButton: Button
     private lateinit var chooseButton: Button
     private lateinit var startButton: Button
     private lateinit var progressStatus: TextView
@@ -82,12 +91,67 @@ class MainActivity : Activity() {
         detectRoot()
     }
 
+    private fun updateWirelessPairing(copied: Boolean = false) {
+        if (!::pairingStatus.isInitialized) return
+        val address = pairingAddressInput.text.toString()
+        val port = pairingPortInput.text.toString()
+        val code = pairingCodeInput.text.toString()
+        val empty = address.isBlank() && port.isBlank() && code.isBlank()
+        val error = if (empty) null else WirelessAdbPairing.validate(address, port, code)
+        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        pairingButton.isEnabled = supported && !empty && error == null
+        pairingStatus.text = when {
+            !supported -> text.get("wireless_pairing_unavailable")
+            empty -> text.get("wireless_pairing_enter_details")
+            error != null -> text.get(
+                when (error) {
+                    WirelessAdbPairing.ValidationError.INVALID_IP_ADDRESS -> "wireless_pairing_invalid_ip"
+                    WirelessAdbPairing.ValidationError.INVALID_PORT -> "wireless_pairing_invalid_port"
+                    WirelessAdbPairing.ValidationError.INVALID_PAIRING_CODE -> "wireless_pairing_invalid_code"
+                },
+            )
+            copied -> text.get("wireless_pairing_copied")
+            else -> text.get("wireless_pairing_ready")
+        }
+        pairingStatus.setTextColor(
+            when {
+                !supported -> palette.error
+                empty -> palette.muted
+                error != null -> palette.error
+                copied -> palette.success
+                else -> palette.muted
+            },
+        )
+    }
+
+    private fun copyWirelessPairingCommand() {
+        if (!pairingButton.isEnabled) {
+            updateWirelessPairing()
+            return
+        }
+        val command = WirelessAdbPairing.buildCommand(
+            pairingAddressInput.text.toString(),
+            pairingPortInput.text.toString(),
+            pairingCodeInput.text.toString(),
+        )
+        runCatching {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("LUMINUS ADB pairing", command))
+        }.onSuccess {
+            updateWirelessPairing(copied = true)
+        }.onFailure {
+            pairingStatus.text = text.get("wireless_pairing_copy_error")
+            pairingStatus.setTextColor(palette.error)
+        }
+    }
+
     private fun buildScreen() {
         val scroll = ScrollView(this).apply { setBackgroundColor(palette.background) }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(24), dp(22), dp(30))
         }
+
         scroll.addView(page)
 
         val brandRow = LinearLayout(this).apply {
@@ -159,7 +223,6 @@ class MainActivity : Activity() {
         }
         systemSizeInput.addTextChangedListener(sizeWatcher)
         userdataSizeInput.addTextChangedListener(sizeWatcher)
-
         val modeCard = card().apply { setPadding(dp(18), dp(16), dp(18), dp(16)) }
         modeCard.addView(sectionLabel(text.get("install_mode")))
         modeGroup = RadioGroup(this).apply {
@@ -200,6 +263,52 @@ class MainActivity : Activity() {
         modeCard.addView(label(text.get("adb_help"), 12f, palette.muted).apply {
             setPadding(0, dp(12), 0, 0)
         })
+        wirelessPairingPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(16), 0, 0)
+        }
+        wirelessPairingPanel.addView(sectionLabel(text.get("wireless_pairing_title")))
+        wirelessPairingPanel.addView(label(text.get("wireless_pairing_setup"), 12f, palette.muted).apply {
+            setPadding(0, dp(8), 0, dp(10))
+        })
+        pairingAddressInput = textInput(text.get("wireless_pairing_ip"))
+        wirelessPairingPanel.addView(pairingAddressInput)
+        val pairingFields = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        pairingPortInput = numberInput(text.get("wireless_pairing_port"), 5)
+        pairingCodeInput = numberInput(text.get("wireless_pairing_code"), 6)
+        pairingFields.addView(pairingPortInput, LinearLayout.LayoutParams(0, dp(52), 1f))
+        pairingFields.addView(pairingCodeInput, LinearLayout.LayoutParams(0, dp(52), 1f).apply {
+            marginStart = dp(8)
+        })
+        wirelessPairingPanel.addView(pairingFields, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(52),
+        ).apply { topMargin = dp(8) })
+        pairingStatus = label(text.get("wireless_pairing_enter_details"), 12f, palette.muted).apply {
+            setPadding(0, dp(10), 0, dp(8))
+        }
+        wirelessPairingPanel.addView(pairingStatus)
+        pairingButton = button(
+            text.get("wireless_pairing_copy"),
+            palette.accentSoft,
+            palette.accent,
+        ) { copyWirelessPairingCommand() }
+        wirelessPairingPanel.addView(pairingButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(46),
+        ))
+        val pairingWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) =
+                updateWirelessPairing()
+            override fun afterTextChanged(s: Editable?) = Unit
+        }
+        pairingAddressInput.addTextChangedListener(pairingWatcher)
+        pairingPortInput.addTextChangedListener(pairingWatcher)
+        pairingCodeInput.addTextChangedListener(pairingWatcher)
+        modeCard.addView(wirelessPairingPanel)
         modeCard.addView(label(text.get("root_help"), 12f, palette.muted).apply {
             setPadding(0, dp(6), 0, 0)
         })
@@ -463,6 +572,8 @@ class MainActivity : Activity() {
         }
         rootStatus.setTextColor(if (rootGranted) palette.success else palette.muted)
         rootPermissionButton.isEnabled = rootDetected && !checkingRoot
+        wirelessPairingPanel.visibility = if (isRootMode) View.GONE else View.VISIBLE
+        updateWirelessPairing()
         if (::commandCard.isInitialized) {
             commandCard.visibility = if (
                 installMode == InstallMode.ADB &&
@@ -660,6 +771,35 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(52),
         )
+    }
+
+    private fun textInput(hint: String) = EditText(this).apply {
+        this.hint = hint
+        textSize = 14f
+        setTextColor(palette.ink)
+        setHintTextColor(palette.muted)
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        singleLine = true
+        setPadding(dp(12), 0, dp(12), 0)
+        background = rounded(Color.WHITE, 12).apply { setStroke(dp(1), palette.border) }
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(52),
+        )
+    }
+
+    private fun numberInput(hint: String, maxLength: Int) = EditText(this).apply {
+        this.hint = hint
+        textSize = 14f
+        setTextColor(palette.ink)
+        setHintTextColor(palette.muted)
+        inputType = InputType.TYPE_CLASS_NUMBER or (
+            if (maxLength == 6) InputType.TYPE_NUMBER_VARIATION_PASSWORD else 0
+        )
+        filters = arrayOf(InputFilter.LengthFilter(maxLength))
+        singleLine = true
+        setPadding(dp(12), 0, dp(12), 0)
+        background = rounded(Color.WHITE, 12).apply { setStroke(dp(1), palette.border) }
     }
 
     private fun button(
