@@ -23,4 +23,11 @@ class LanguageResolverTest {
         assertEquals("Copied!", AppText("en").get("copied"))
         assertEquals("¡Copiado!", AppText("es").get("copied"))
     }
+
+    @Test
+    fun providesWirelessPairingLabelsForAllSupportedLanguages() {
+        assertEquals("PAREAMENTO ADB SEM FIO", AppText("pt").get("wireless_pairing_title"))
+        assertEquals("WIRELESS ADB PAIRING", AppText("en").get("wireless_pairing_title"))
+        assertEquals("EMPAREJAMIENTO ADB INALÁMBRICO", AppText("es").get("wireless_pairing_title"))
+    }
 }

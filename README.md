@@ -7,6 +7,7 @@ O LUMINUS prepara imagens GSI `.img`, `.raw` e gzip para iniciar o Dynamic Syste
 ## Instalação e limitações
 
 - **ADB:** copie o comando exibido e execute-o em um computador com ADB conectado ao dispositivo.
+- **Pareamento ADB sem fio (Android 11+):** requer Depuração sem fio disponível. No dispositivo, abra Opções do desenvolvedor > Depuração sem fio > Parear dispositivo com código. Informe o IP, a porta de pareamento e o código de seis dígitos no app e execute o comando `adb pair` copiado em um computador com Android SDK Platform-Tools na mesma rede. Depois use a porta de conexão da tela principal de Depuração sem fio com `adb connect` e execute o comando de instalação do app. O pareamento usa o fluxo seguro de código do ADB; o app não executa ADB no dispositivo nem consegue verificar o estado do computador.
 - **Root:** o app detecta o executável `su` e solicita autorização ao gerenciador Root somente quando necessário. A execução depende de Root funcional e do DSU Loader fornecido pelo sistema.
 - O acesso ao `DynamicSystemClient` é uma API de sistema/oculta e exige permissões indisponíveis para um APK comum. O app não depende dela: tenta iniciar o DSU Loader do sistema por comando de shell (ADB ou `su`). A disponibilidade da atividade varia conforme Android/fabricante; se o comando falhar, use o modo ADB ou o DSU Loader do próprio sistema.
 - Pacotes DSU em ZIP são identificados, mas ainda não preparados para instalação.
