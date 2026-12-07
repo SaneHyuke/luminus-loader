@@ -184,19 +184,7 @@ class MainActivity : Activity() {
         modeCard.addView(sectionLabel(text.get("install_mode")))
         modeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
-            setPadding(0, dp(6), 0, 0)
-        }
-        val adbRadio = RadioButton(this).apply {
-            id = MODE_ADB_ID
-            text = this@MainActivity.text.get("mode_adb")
-            textSize = 14f
-            setTextColor(palette.ink)
-        }
-        val rootRadio = RadioButton(this).apply {
-            id = MODE_ROOT_ID
-            text = this@MainActivity.text.get("mode_root")
-            textSize = 14f
-            setTextColor(palette.ink)
+            setPadding(0, dp(10), 0, 0)
         }
         val adbRadio = radioButton(MODE_ADB_ID, text.get("mode_adb"))
         val rootRadio = radioButton(MODE_ROOT_ID, text.get("mode_root"))
@@ -678,9 +666,10 @@ class MainActivity : Activity() {
         setHintTextColor(palette.onSurfaceVariant)
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         setSingleLine(true)
-        setPadding(dp(12), 0, dp(12), 0)
-        background = rounded(Color.WHITE, 12).apply {
-            setStroke(dp(1), palette.border)
+        minHeight = dp(56)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = rounded(palette.surfaceContainerLowest, 16).apply {
+            setStroke(dp(1), palette.outline)
         }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
