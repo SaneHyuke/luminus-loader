@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="LUMINUS DSU Loader — instale GSIs via Dynamic System Update (DSU) com Shizuku, Root ou ADB. Suporte a .img, .gz, .xz, .zip e conversão automática de Sparse.">
+  <meta name="theme-color" content="#121a2e">
+  <title>LUMINUS DSU Loader — Baixar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0f1524;
+      --bg2: #141c2e;
+      --surface: #18233a;
+      --surface2: #1d2a44;
+      --line: #2a3a5c;
+      --text: #edf2ff;
+      --muted: #a9b7d3;
+      --primary: #7ea0ff;
+      --primary-2: #4e72f0;
+      --primary-soft: rgba(126, 160, 255, 0.14);
+      --ok: #7ee0a0;
+      --warn: #ffd58a;
+      --radius: 24px;
+      --shadow: 0 10px 40px rgba(0,0,0,.28);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background:
+        radial-gradient(1200px 600px at 10% -10%, rgba(78,114,240,.35), transparent 60%),
+        radial-gradient(900px 500px at 90% 10%, rgba(127,227,255,.12), transparent 60%),
+        linear-gradient(180deg, #0d1322 0%, var(--bg) 100%);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    a { color: inherit; text-decoration: none; }
+    .wrap { width: min(1120px, calc(100% - 40px)); margin: 0 auto; }
+    .nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 22px 0; gap: 16px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .logo {
+      width: 52px; height: 52px; border-radius: 18px; flex: 0 0 auto;
+      background: linear-gradient(180deg, #1c2844, #121a2e);
+      border: 1px solid #2d3e66;
+      display: grid; place-items: center; box-shadow: var(--shadow);
+    }
+    .logo svg { width: 38px; height: 38px; display: block; }
+    .brand-name { font-weight: 800; letter-spacing: .08em; font-size: 18px; }
+    .brand-sub { color: var(--muted); font-size: 11px; letter-spacing: .2em; font-weight: 700; margin-top: 2px; }
+    .nav-links { display: flex; gap: 10px; flex-wrap: wrap; }
+    .chip {
+      padding: 10px 16px; border-radius: 999px; border: 1px solid var(--line);
+      background: rgba(255,255,255,.03); color: var(--muted); font-size: 14px; font-weight: 600;
+    }
+    .chip:hover { color: var(--text); border-color: #3f5688; }
+
+    .hero {
+      padding: 36px 0 24px;
+      display: grid; grid-template-columns: 1.2fr .8fr; gap: 28px; align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 8px 14px; border-radius: 999px; background: var(--primary-soft);
+      color: #b9ccff; font-weight: 700; font-size: 13px; letter-spacing: .02em;
+      border: 1px solid rgba(126,160,255,.18);
+    }
+    h1 {
+      margin: 18px 0 14px;
+      font-size: clamp(36px, 6vw, 64px);
+      line-height: 1.05;
+      letter-spacing: -.03em;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 18px;
+      max-width: 680px;
+    }
+    .actions { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 28px; }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 16px 24px; border-radius: 999px; font-weight: 700; font-size: 15px;
+      border: 1px solid transparent; transition: .18s ease; min-height: 52px;
+    }
+    .btn-primary {
+      background: linear-gradient(180deg, #6d8fff, var(--primary-2));
+      color: white; box-shadow: 0 10px 28px rgba(78,114,240,.35);
+    }
+    .btn-primary:hover { transform: translateY(-1px); filter: brightness(1.04); }
+    .btn-secondary {
+      background: rgba(255,255,255,.04); color: var(--text); border-color: var(--line);
+    }
+    .btn-secondary:hover { border-color: #4a6296; background: rgba(255,255,255,.06); }
+    .meta {
+      margin-top: 18px; display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); font-size: 14px;
+    }
+    .meta span { display: inline-flex; align-items: center; gap: 8px; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px rgba(126,224,160,.12); }
+
+    .hero-card {
+      background: linear-gradient(180deg, rgba(29,42,68,.95), rgba(20,28,46,.95));
+      border: 1px solid var(--line);
+      border-radius: 32px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+    .phone {
+      border-radius: 28px;
+      background: linear-gradient(180deg, #f7f9ff, #e9eefb);
+      color: #191c24;
+      padding: 20px;
+      min-height: 420px;
+      border: 1px solid #d6deef;
+    }
+    .phone-top { display:flex; align-items:center; gap:10px; margin-bottom: 18px; }
+    .phone-logo { width: 40px; height: 40px; border-radius: 14px; background: #121a2e; display:grid; place-items:center; }
+    .phone-logo svg { width: 28px; height: 28px; }
+    .phone-brand { font-weight: 800; font-size: 13px; letter-spacing: .06em; }
+    .phone-sub { font-size: 9px; color:#5a647a; letter-spacing:.18em; font-weight:700; }
+    .phone h3 { margin: 10px 0 6px; font-size: 28px; line-height: 1.1; letter-spacing: -.02em; }
+    .phone p { margin: 0 0 14px; color: #5a647a; font-size: 12px; line-height: 1.55; }
+    .p-card {
+      background: #f2f5fc; border: 1px solid #ccd5e6; border-radius: 20px; padding: 14px; margin-top: 12px;
+    }
+    .p-label { font-size: 9px; font-weight: 800; letter-spacing: .1em; color: #4a63d6; }
+    .p-title { margin-top: 8px; font-weight: 700; font-size: 14px; color:#191c24; }
+    .p-muted { margin-top: 4px; font-size: 11px; color:#5a647a; }
+    .p-btn {
+      margin-top: 12px; background: #4a63d6; color: #fff; border-radius: 999px;
+      padding: 12px 14px; font-size: 12px; font-weight: 700; text-align: center;
+    }
+    .p-btn.soft { background: #dfe5f8; color: #232d48; }
+    .p-row { display:flex; gap:8px; margin-top:10px; }
+    .p-row .p-btn { flex:1; margin-top:0; }
+
+    section { padding: 28px 0; }
+    .section-title { font-size: 30px; margin: 0 0 10px; letter-spacing: -.02em; }
+    .section-lead { color: var(--muted); margin: 0 0 22px; max-width: 760px; }
+
+    .grid-3 { display:grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .grid-2 { display:grid; grid-template-columns: repeat(2, 1fr); gap: 18px; }
+    .card {
+      background: rgba(24,35,58,.72);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 22px;
+      box-shadow: 0 4px 18px rgba(0,0,0,.12);
+    }
+    .icon {
+      width: 44px; height: 44px; border-radius: 14px; display:grid; place-items:center;
+      background: var(--primary-soft); color: #b9ccff; font-size: 20px; margin-bottom: 14px;
+      border: 1px solid rgba(126,160,255,.16);
+    }
+    .card h3 { margin: 0 0 8px; font-size: 18px; }
+    .card p { margin: 0; color: var(--muted); font-size: 15px; }
+
+    .steps { display:grid; grid-template-columns: repeat(3,1fr); gap: 18px; }
+    .step-num {
+      width: 34px; height: 34px; border-radius: 12px; background: var(--primary-soft);
+      color: #c8d8ff; display:grid; place-items:center; font-weight: 800; margin-bottom: 14px;
+      border: 1px solid rgba(126,160,255,.18);
+    }
+
+    .formats { display:flex; flex-wrap:wrap; gap: 10px; margin-top: 14px; }
+    .pill {
+      padding: 10px 14px; border-radius: 999px; background: rgba(255,255,255,.04);
+      border: 1px solid var(--line); color: #dbe6ff; font-weight: 700; font-size: 14px;
+    }
+
+    .warning {
+      background: rgba(255,213,138,.08);
+      border: 1px solid rgba(255,213,138,.25);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+    .warning h3 { margin: 0 0 10px; color: #ffe4ae; }
+    .warning ul { margin: 0; padding-left: 20px; color: #f0dfbf; }
+    .warning li + li { margin-top: 8px; }
+
+    .cta {
+      padding: 28px;
+      border-radius: 32px;
+      background: linear-gradient(135deg, rgba(78,114,240,.28), rgba(127,227,255,.08));
+      border: 1px solid rgba(126,160,255,.25);
+      display:flex; align-items:center; justify-content:space-between; gap: 20px; flex-wrap: wrap;
+    }
+    .cta h2 { margin:0 0 6px; font-size: 30px; letter-spacing:-.02em; }
+    .cta p { margin:0; color: var(--muted); }
+
+    footer {
+      padding: 30px 0 50px; color: #8ea0c4; font-size: 14px;
+      display:flex; justify-content:space-between; gap:16px; flex-wrap:wrap;
+    }
+    footer a { color: #c3d4ff; }
+    .muted-link { color: #a9b7d3; }
+
+    @media (max-width: 960px) {
+      .hero { grid-template-columns: 1fr; padding-top: 10px; }
+      .grid-3, .steps { grid-template-columns: 1fr; }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 560px) {
+      .wrap { width: min(1120px, calc(100% - 28px)); }
+      .nav { flex-direction: column; align-items: flex-start; }
+      .btn { width: 100%; }
+      .actions { flex-direction: column; }
+      .hero p { font-size: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav class="nav">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="LUMINUS logo">
+            <defs>
+              <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#2a3e78"/>
+                <stop offset="100%" stop-color="#121a2e"/>
+              </linearGradient>
+            </defs>
+            <rect x="8" y="8" width="92" height="92" rx="30" fill="url(#g1)"/>
+            <path fill="#24366D" d="M54,16 L87,35 L87,73 L54,92 L21,73 L21,35 Z"/>
+            <path fill="#4E72F0" d="M54,23 L80,38 L80,70 L54,85 L28,70 L28,38 Z"/>
+            <path fill="#8AA7FF" fill-opacity="0.35" d="M54,31 L72,41.5 L72,62.5 L54,73 L36,62.5 L36,41.5 Z"/>
+            <circle cx="54" cy="54" r="14" fill="#DCE8FF"/>
+            <circle cx="54" cy="54" r="8.5" fill="#FFFFFF"/>
+            <path fill="#7FE3FF" d="M76,20 L78.2,25.2 L83.5,27.2 L78.2,29.2 L76,34.5 L73.8,29.2 L68.5,27.2 L73.8,25.2 Z"/>
+            <path fill="#BDEFFF" d="M33,71 L34.1,73.8 L37,75 L34.1,76.2 L33,79 L31.9,76.2 L29,75 L31.9,73.8 Z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">LUMINUS</div>
+          <div class="brand-sub">DSU LOADER</div>
+        </div>
+      </div>
+      <div class="nav-links">
+        <a class="chip" href="#recursos">Recursos</a>
+        <a class="chip" href="#como-usar">Como usar</a>
+        <a class="chip" href="https://github.com/SaneHyuke/luminus-loader" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </nav>
+    <main>
+      <section class="hero">
+        <div>
+          <span class="eyebrow">Android DSU • GSI • Material 3</span>
+          <h1>Seu sistema.<br>Seu próximo passo.</h1>
+          <p>
+            O <strong>LUMINUS DSU Loader</strong> prepara e instala GSIs via Dynamic System Update (DSU)
+            com mais segurança: suporte a <strong>Shizuku</strong>, <strong>Root</strong> ou <strong>ADB</strong>,
+            conversão automática de <strong>Sparse</strong>, download por URL e diagnóstico do dispositivo.
+          </p>
+          <div class="actions">
+            <a class="btn btn-primary" href="https://github.com/SaneHyuke/luminus-loader/releases/latest" target="_blank" rel="noopener">
+              Baixar APK (Release)
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/SaneHyuke/luminus-loader" target="_blank" rel="noopener">
+              Ver código no GitHub
+            </a>
+          </div>
+          <div class="meta">
+            <span><span class="dot"></span>Gratuito e open source</span>
+            <span>Android 10+ (partições dinâmicas)</span>
+            <span>PT • EN • ES</span>
+          </div>
+        </div>
+
+        <div class="hero-card">
+          <div class="phone">
+            <div class="phone-top">
+              <div class="phone-logo" aria-hidden="true">
+                <svg viewBox="0 0 108 108" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="8" y="8" width="92" height="92" rx="30" fill="#1c2844"/>
+                  <path fill="#4E72F0" d="M54,23 L80,38 L80,70 L54,85 L28,70 L28,38 Z"/>
+                  <circle cx="54" cy="54" r="8.5" fill="#FFFFFF"/>
+                  <path fill="#7FE3FF" d="M76,20 L78.2,25.2 L83.5,27.2 L78.2,29.2 L76,34.5 L73.8,29.2 L68.5,27.2 L73.8,25.2 Z"/>
+                </svg>
+              </div>
+              <div>
+                <div class="phone-brand">LUMINUS</div>
+                <div class="phone-sub">DSU LOADER</div>
+              </div>
+            </div>
+            <h3>Instale GSIs<br>sem complicação.</h3>
+            <p>Prepare a imagem, valide o tamanho, escolha o modo e inicie o DSU com segurança.</p>
+            <div class="p-card">
+              <div class="p-label">IMAGEM SELECIONADA</div>
+              <div class="p-title">system-arm64.img.xz</div>
+              <div class="p-muted">Sparse detectado • convertido para Raw • pronto para instalar</div>
+              <div class="p-btn">Iniciar DSU Agora</div>
+              <div class="p-row">
+                <div class="p-btn soft">Shizuku</div>
+                <div class="p-btn soft">Root</div>
+                <div class="p-btn soft">ADB</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="recursos">
+        <h2 class="section-title">Feito para o fluxo real de GSI</h2>
+        <p class="section-lead">Menos erro manual, mais clareza. O LUMINUS cuida da preparação e mostra o que importa antes de iniciar o DSU.</p>
+        <div class="grid-3">
+          <div class="card">
+            <div class="icon">⚡</div>
+            <h3>Shizuku, Root ou ADB</h3>
+            <p>Escolha o modo ideal. Use Shizuku sem PC e sem root, Root direto, ou copie o comando ADB.</p>
+          </div>
+          <div class="card">
+            <div class="icon">🧩</div>
+            <h3>Sparse → Raw automático</h3>
+            <p>Detecta Android Sparse Image e converte em streaming para raw, evitando falhas no DSU.</p>
+          </div>
+          <div class="card">
+            <div class="icon">📦</div>
+            <h3>Formatos modernos</h3>
+            <p>Suporte a <strong>.img</strong>, <strong>.raw</strong>, <strong>.gz</strong>, <strong>.xz</strong> e <strong>.zip</strong> (system.img) com extração em streaming.</p>
+          </div>
+          <div class="card">
+            <div class="icon">🔎</div>
+            <h3>GSI Info (build.prop)</h3>
+            <p>Lê metadados da imagem (Android, ABI, patch, build) e alerta sobre incompatibilidade de arquitetura.</p>
+          </div>
+          <div class="card">
+            <div class="icon">⬇️</div>
+            <h3>Download por URL</h3>
+            <p>Cole o link direto da GSI, acompanhe progresso/velocidade e envie para a preparação automaticamente.</p>
+          </div>
+          <div class="card">
+            <div class="icon">🛡️</div>
+            <h3>Diagnóstico e segurança</h3>
+            <p>Checa partições dinâmicas, atividade DSU, Root/Shizuku e calcula tamanho recomendado (+12%).</p>
+          </div>
+        </div>
+        <div class="formats" aria-label="Formatos suportados">
+          <span class="pill">.img</span>
+          <span class="pill">.raw</span>
+          <span class="pill">.gz</span>
+          <span class="pill">.xz</span>
+          <span class="pill">.zip</span>
+          <span class="pill">Sparse → Raw</span>
+          <span class="pill">Shizuku</span>
+          <span class="pill">ADB</span>
+        </div>
+      </section>
+
+      <section id="como-usar">
+        <h2 class="section-title">Como usar</h2>
+        <p class="section-lead">Fluxo simples, pensado para reduzir erros na instalação de GSI via DSU.</p>
+        <div class="steps">
+          <div class="card">
+            <div class="step-num">1</div>
+            <h3>Escolha a imagem</h3>
+            <p>Selecione um arquivo local ou cole uma URL direta. O LUMINUS valida, extrai e prepara automaticamente.</p>
+          </div>
+          <div class="card">
+            <div class="step-num">2</div>
+            <h3>Confira os tamanhos</h3>
+            <p>Revise o tamanho recomendado (+12%) e o userdata (2/4/8/16 GB). O app valida o espaço disponível.</p>
+          </div>
+          <div class="card">
+            <div class="step-num">3</div>
+            <h3>Inicie o DSU</h3>
+            <p>Use Shizuku/Root para iniciar direto ou copie o comando ADB. Depois, reinicie quando o sistema solicitar.</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="grid-2">
+          <div class="warning">
+            <h3>Avisos importantes</h3>
+            <ul>
+              <li>O DSU é <strong>temporário</strong>: reiniciar normalmente volta ao sistema original.</li>
+              <li>Faça <strong>backup</strong> dos dados importantes antes de testar uma GSI.</li>
+              <li>Use apenas GSIs confiáveis e compatíveis com seu dispositivo (arquitetura/treble/dynamic partitions).</li>
+              <li>A disponibilidade do DSU varia por fabricante (ex.: Samsung/One UI pode exigir passos extras).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <div class="icon">📱</div>
+            <h3>Compatibilidade</h3>
+            <p>Projetado para dispositivos com <strong>partições dinâmicas</strong> e suporte a DSU (Android 10+). O app mostra diagnóstico do dispositivo antes da instalação.</p>
+            <div style="height:14px"></div>
+            <p style="color:#c7d5f2"><strong>Modos:</strong> Shizuku (recomendado sem Root), Root, ADB (PC).</p>
+            <div style="height:14px"></div>
+            <p style="color:#c7d5f2"><strong>Idiomas:</strong> Português, English, Español.</p>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="cta">
+          <div>
+            <h2>Baixe o LUMINUS DSU Loader</h2>
+            <p>APK atualizado nas Releases do GitHub. Código aberto para auditoria e evolução.</p>
+          </div>
+          <div class="actions" style="margin-top:0">
+            <a class="btn btn-primary" href="https://github.com/SaneHyuke/luminus-loader/releases/latest" target="_blank" rel="noopener">Ir para Downloads</a>
+            <a class="btn btn-secondary" href="https://github.com/SaneHyuke/luminus-loader/issues" target="_blank" rel="noopener">Reportar problema</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div>© LUMINUS DSU Loader • Desenvolvido por <strong>Sane Hyuke</strong></div>
+      <div>
+        <a href="https://github.com/SaneHyuke/luminus-loader" target="_blank" rel="noopener">GitHub</a>
+        <span style="opacity:.5"> • </span>
+        <a class="muted-link" href="https://github.com/SaneHyuke/luminus-loader/releases" target="_blank" rel="noopener">Releases</a>
+      </div>
+    </footer>
+  </div>
+</body>
+</html>

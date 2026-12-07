@@ -93,12 +93,29 @@ object GsiMetadataInspector {
         val map = mutableMapOf<String, String>()
         text.lineSequence().forEach { rawLine ->
             val line = rawLine.trim().trimEnd('\u0000')
+            if (line.isEmpty()) return@forEach
             val eq = line.indexOf('=')
-            if (eq <= 0) return@forEach
-            val key = line.substring(0, eq).trim()
-            val value = line.substring(eq + 1).trim()
-            if (key in KEYS && value.isNotEmpty() && key !in map) {
-                map[key] = value
+            if (eq > 0) {
+                val key = line.substring(0, eq).trim()
+                val value = line.substring(eq + 1).trim()
+                if (key in KEYS && value.isNotEmpty() && key !in map) {
+                    map[key] = value
+                    return@forEach
+                }
+            }
+            // Fallback: key may be embedded in binary garbage that survived as printable chars.
+            for (key in KEYS) {
+                if (key in map) continue
+                val marker = "$key="
+                val pos = line.indexOf(marker)
+                if (pos < 0) continue
+                // Accept if at start or preceded by a non-alnum/._ char
+                if (pos > 0) {
+                    val prev = line[pos - 1]
+                    if (prev.isLetterOrDigit() || prev == '_' || prev == '.') continue
+                }
+                val value = line.substring(pos + marker.length).trim()
+                if (value.isNotEmpty()) map[key] = value
             }
         }
         return GsiMetadata(
