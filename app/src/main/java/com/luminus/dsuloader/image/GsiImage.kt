@@ -8,8 +8,19 @@ data class GsiImage(
     val container: Container,
     val partitions: List<String>,
     val systemImageSizeBytes: Long? = null,
+    /** Name of the entry inside a ZIP that contains the system image, when applicable. */
+    val zipSystemEntryName: String? = null,
 ) {
-    enum class Container { RAW_IMAGE, GZIP_IMAGE, DSU_ARCHIVE }
+    enum class Container {
+        RAW_IMAGE,
+        GZIP_IMAGE,
+        XZ_IMAGE,
+        ZIP_IMAGE,
+        DSU_ARCHIVE,
+    }
+
+    val isDsuPackage: Boolean get() = container == Container.DSU_ARCHIVE
+    val needsExtraction: Boolean get() = container != Container.DSU_ARCHIVE
 }
 
 sealed interface ImageInspection {

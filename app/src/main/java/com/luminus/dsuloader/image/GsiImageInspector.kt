@@ -3,34 +3,28 @@ package com.luminus.dsuloader.image
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
-import java.util.zip.ZipInputStream
+import org.tukaani.xz.XZInputStream
 import java.util.zip.GZIPInputStream
+import java.util.zip.ZipInputStream
 
 class GsiImageInspector(private val resolver: ContentResolver) {
     fun inspect(uri: Uri): ImageInspection {
         val displayName = displayName(uri) ?: return ImageInspection.Invalid(
             ImageInspection.Reason.UNSUPPORTED_FORMAT,
         )
-        val lowerName = displayName.lowercase()
-
-        return when {
-            lowerName.endsWith(".zip") -> inspectDsuArchive(uri, displayName)
-            lowerName.endsWith(".img.gz") || lowerName.endsWith(".raw.gz") -> inspectGzip(uri, displayName)
-            lowerName.endsWith(".img") || lowerName.endsWith(".raw") -> inspectRaw(uri, displayName)
-            else -> ImageInspection.Invalid(ImageInspection.Reason.UNSUPPORTED_FORMAT)
+        return when (GsiImageFormat.containerForName(displayName)) {
+            GsiImage.Container.DSU_ARCHIVE -> inspectDsuArchive(uri, displayName)
+            GsiImage.Container.XZ_IMAGE -> inspectXz(uri, displayName)
+            GsiImage.Container.GZIP_IMAGE -> inspectGzip(uri, displayName)
+            GsiImage.Container.RAW_IMAGE -> inspectRaw(uri, displayName)
+            GsiImage.Container.ZIP_IMAGE -> inspectDsuArchive(uri, displayName)
+            null -> ImageInspection.Invalid(ImageInspection.Reason.UNSUPPORTED_FORMAT)
         }
     }
 
     private fun inspectRaw(uri: Uri, displayName: String): ImageInspection {
         val size = resolver.openInputStream(uri)?.use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var total = 0L
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                total += count
-            }
-            total
+            countBytes(input)
         } ?: 0L
         if (size == 0L) return ImageInspection.Invalid(ImageInspection.Reason.EMPTY_FILE)
         return ImageInspection.Valid(
@@ -42,16 +36,7 @@ class GsiImageInspector(private val resolver: ContentResolver) {
         val size = try {
             val input = resolver.openInputStream(uri)
                 ?: return ImageInspection.Invalid(ImageInspection.Reason.EMPTY_FILE)
-            GZIPInputStream(input.buffered()).use { gzip ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var total = 0L
-                while (true) {
-                    val count = gzip.read(buffer)
-                    if (count < 0) break
-                    total += count
-                }
-                total
-            }
+            GZIPInputStream(input.buffered()).use { gzip -> countBytes(gzip) }
         } catch (_: Exception) {
             return ImageInspection.Invalid(ImageInspection.Reason.INVALID_ARCHIVE)
         }
@@ -61,9 +46,24 @@ class GsiImageInspector(private val resolver: ContentResolver) {
         )
     }
 
+    private fun inspectXz(uri: Uri, displayName: String): ImageInspection {
+        val size = try {
+            val input = resolver.openInputStream(uri)
+                ?: return ImageInspection.Invalid(ImageInspection.Reason.EMPTY_FILE)
+            XZInputStream(input.buffered()).use { xz -> countBytes(xz) }
+        } catch (_: Exception) {
+            return ImageInspection.Invalid(ImageInspection.Reason.INVALID_ARCHIVE)
+        }
+        if (size == 0L) return ImageInspection.Invalid(ImageInspection.Reason.EMPTY_FILE)
+        return ImageInspection.Valid(
+            GsiImage(uri, displayName, GsiImage.Container.XZ_IMAGE, listOf("system"), size),
+        )
+    }
+
     private fun inspectDsuArchive(uri: Uri, displayName: String): ImageInspection {
         val partitions = mutableSetOf<String>()
         var systemImageSize: Long? = null
+        var systemEntryName: String? = null
         try {
             val stream = resolver.openInputStream(uri)
                 ?: return ImageInspection.Invalid(ImageInspection.Reason.EMPTY_FILE)
@@ -76,11 +76,15 @@ class GsiImageInspector(private val resolver: ContentResolver) {
                     }
 
                     if (!entry.isDirectory) {
-                        val partition = PARTITION_FILE.matchEntire(name.substringAfterLast('/'))
+                        val simpleName = name.substringAfterLast('/')
+                        val partition = PARTITION_FILE.matchEntire(simpleName)
                             ?.groupValues?.get(1)
                         if (partition != null) {
                             partitions += partition
-                            if (partition == "system") systemImageSize = entry.size.takeIf { it > 0 }
+                            if (partition == "system") {
+                                systemEntryName = name
+                                systemImageSize = entry.size.takeIf { it > 0 }
+                            }
                         }
                     }
                     zip.closeEntry()
@@ -90,16 +94,31 @@ class GsiImageInspector(private val resolver: ContentResolver) {
             return ImageInspection.Invalid(ImageInspection.Reason.INVALID_ARCHIVE)
         }
 
-        if (partitions.isEmpty()) {
-            return ImageInspection.Invalid(ImageInspection.Reason.MISSING_SYSTEM_PARTITION)
-        }
-        if ("system" !in partitions) {
+        if (partitions.isEmpty() || "system" !in partitions) {
             return ImageInspection.Invalid(ImageInspection.Reason.MISSING_SYSTEM_PARTITION)
         }
 
         return ImageInspection.Valid(
-            GsiImage(uri, displayName, GsiImage.Container.DSU_ARCHIVE, partitions.sorted(), systemImageSize),
+            GsiImage(
+                source = uri,
+                displayName = displayName,
+                container = GsiImage.Container.DSU_ARCHIVE,
+                partitions = partitions.sorted(),
+                systemImageSizeBytes = systemImageSize,
+                zipSystemEntryName = systemEntryName,
+            ),
         )
+    }
+
+    private fun countBytes(input: java.io.InputStream): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            total += count
+        }
+        return total
     }
 
     private fun displayName(uri: Uri): String? = resolver.query(
@@ -114,6 +133,6 @@ class GsiImageInspector(private val resolver: ContentResolver) {
     }
 
     private companion object {
-        val PARTITION_FILE = Regex("(system|product|vendor|system_ext|odm)\\.(img|raw)")
+        val PARTITION_FILE = GsiImageFormat.PARTITION_FILE
     }
 }

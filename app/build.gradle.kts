@@ -10,8 +10,8 @@ android {
         applicationId = "com.luminus.dsuloader"
         minSdk = 29
         targetSdk = 33
-        versionCode = 4
-        versionName = "2.3.0"
+        versionCode = 5
+        versionName = "2.4.0"
     }
 
     compileOptions {
@@ -21,5 +21,10 @@ android {
 }
 
 dependencies {
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.tukaani:xz:1.10")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+
     testImplementation("junit:junit:4.13.2")
 }

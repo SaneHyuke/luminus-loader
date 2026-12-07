@@ -17,6 +17,15 @@ object InstallCommand {
     fun root(imagePath: String, systemSizeBytes: Long, userdataSizeBytes: Long): Array<String> =
         arrayOf("su", "-c", build(imagePath, systemSizeBytes, userdataSizeBytes))
 
+    fun shizuku(imagePath: String, systemSizeBytes: Long, userdataSizeBytes: Long): Array<String> =
+        arrayOf("sh", "-c", build(imagePath, systemSizeBytes, userdataSizeBytes))
+
+    const val REBOOT_COMMAND = "svc power reboot"
+
+    fun rebootRoot(): Array<String> = arrayOf("su", "-c", REBOOT_COMMAND)
+
+    fun rebootShizuku(): Array<String> = arrayOf("sh", "-c", REBOOT_COMMAND)
+
     private fun shellQuote(value: String): String =
         "'" + value.replace("'", "'\\''") + "'"
 }

@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -20,28 +21,41 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.luminus.dsuloader.compat.DeviceCompatibilityChecker
 import com.luminus.dsuloader.config.SizeConfiguration
-import com.luminus.dsuloader.install.InstallCommand
-import com.luminus.dsuloader.install.InstallMode
 import com.luminus.dsuloader.image.GsiImage
 import com.luminus.dsuloader.image.GsiImageInspector
 import com.luminus.dsuloader.image.ImageInspection
+import com.luminus.dsuloader.image.ImagePreparer
+import com.luminus.dsuloader.image.PreparationProgress
+import com.luminus.dsuloader.install.InstallCommand
+import com.luminus.dsuloader.install.InstallMode
+import com.luminus.dsuloader.install.ShizukuExecutor
 import com.luminus.dsuloader.localization.AppLanguage
 import com.luminus.dsuloader.localization.AppText
 import com.luminus.dsuloader.localization.LanguageResolver
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import rikka.shizuku.Shizuku
 import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.zip.GZIPOutputStream
 
 class MainActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private lateinit var text: AppText
     private lateinit var imageName: TextView
     private lateinit var imageDetails: TextView
@@ -52,12 +66,21 @@ class MainActivity : Activity() {
     private lateinit var modeGroup: RadioGroup
     private lateinit var rootStatus: TextView
     private lateinit var rootPermissionButton: Button
+    private lateinit var shizukuStatus: TextView
+    private lateinit var shizukuPermissionButton: Button
     private lateinit var commandCard: LinearLayout
     private lateinit var commandText: TextView
     private lateinit var copyButton: Button
     private lateinit var chooseButton: Button
     private lateinit var startButton: Button
+    private lateinit var rebootButton: Button
     private lateinit var progressStatus: TextView
+    private lateinit var preparationBar: ProgressBar
+    private lateinit var preparationText: TextView
+    private lateinit var preparationRow: LinearLayout
+    private lateinit var cancelPrepareButton: Button
+    private lateinit var postInstallCard: LinearLayout
+    private lateinit var diagStatus: TextView
     private lateinit var palette: Palette
 
     private var preparedImage: File? = null
@@ -65,8 +88,23 @@ class MainActivity : Activity() {
     private var rootDetected = false
     private var rootGranted = false
     private var checkingRoot = true
+    private var checkingShizuku = true
+    private var shizukuInstalled = false
+    private var shizukuRunning = false
+    private var shizukuGranted = false
     private var updatingFields = false
-    private var installMode = InstallMode.ADB
+    private var installMode = InstallMode.SHIZUKU
+    private var preparationJob: Job? = null
+    private var lastInstallMode: InstallMode? = null
+
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        if (requestCode == ShizukuExecutor.PERMISSION_REQUEST_CODE) {
+            runOnUiThread {
+                shizukuGranted = grantResult == PackageManager.PERMISSION_GRANTED
+                refreshShizukuState()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,9 +116,16 @@ class MainActivity : Activity() {
         window.navigationBarColor = palette.surface
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+
+        try {
+            rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Throwable) { }
+
         buildScreen()
         updateSizes()
         detectRoot()
+        refreshShizukuState()
+        refreshDiagnostics()
     }
 
     private fun buildScreen() {
@@ -94,7 +139,6 @@ class MainActivity : Activity() {
         }
         scroll.addView(page)
 
-        // Top brand row (M3 top area)
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -117,7 +161,6 @@ class MainActivity : Activity() {
         ).apply { gravity = Gravity.CENTER_VERTICAL })
         page.addView(brandRow)
 
-        // Hero headline
         page.addView(label(text.get("tagline"), 34f, palette.onSurface, true).apply {
             setPadding(dp(4), dp(28), dp(4), dp(10))
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -127,8 +170,18 @@ class MainActivity : Activity() {
             setLineSpacing(dp(3).toFloat(), 1f)
         })
 
+        // Diagnostics card
+        val diagCard = card()
+        diagCard.addView(sectionLabel(text.get("diag_title")))
+        diagStatus = label("", 13f, palette.onSurfaceVariant).apply {
+            setPadding(0, dp(12), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        diagCard.addView(diagStatus)
+        page.addView(diagCard)
+
         // Selected image card
-        val statusCard = card()
+        val statusCard = card().apply { }
         statusCard.addView(sectionLabel(text.get("selected_image")))
         imageName = label(text.get("no_image"), 20f, palette.onSurface, true).apply {
             setPadding(0, dp(14), 0, dp(6))
@@ -138,7 +191,32 @@ class MainActivity : Activity() {
             setLineSpacing(dp(2).toFloat(), 1f)
         }
         statusCard.addView(imageDetails)
-        page.addView(statusCard)
+
+        // Progress row
+        preparationRow = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, dp(12), 0, 0)
+        }
+        preparationText = label("", 12f, palette.onSurfaceVariant)
+        preparationRow.addView(preparationText)
+        preparationBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = false
+            max = 100
+            progress = 0
+        }
+        preparationRow.addView(preparationBar, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(8)
+        ).apply { topMargin = dp(8) })
+        cancelPrepareButton = tonalButton(text.get("cancel")) { cancelPreparation() }
+        preparationRow.addView(cancelPrepareButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(40)
+        ).apply { topMargin = dp(8) })
+        statusCard.addView(preparationRow)
+
+        page.addView(statusCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
 
         chooseButton = primaryButton(text.get("choose_image")) { selectImage() }
         page.addView(chooseButton, LinearLayout.LayoutParams(
@@ -186,16 +264,33 @@ class MainActivity : Activity() {
             orientation = RadioGroup.VERTICAL
             setPadding(0, dp(10), 0, 0)
         }
-        val adbRadio = radioButton(MODE_ADB_ID, text.get("mode_adb"))
+        val shizukuRadio = radioButton(MODE_SHIZUKU_ID, text.get("mode_shizuku"))
         val rootRadio = radioButton(MODE_ROOT_ID, text.get("mode_root"))
-        modeGroup.addView(adbRadio)
+        val adbRadio = radioButton(MODE_ADB_ID, text.get("mode_adb"))
+        modeGroup.addView(shizukuRadio)
         modeGroup.addView(rootRadio)
-        modeGroup.check(MODE_ADB_ID)
+        modeGroup.addView(adbRadio)
+        modeGroup.check(MODE_SHIZUKU_ID)
         modeGroup.setOnCheckedChangeListener { _, checkedId ->
-            installMode = if (checkedId == MODE_ROOT_ID) InstallMode.ROOT else InstallMode.ADB
+            installMode = when (checkedId) {
+                MODE_ROOT_ID -> InstallMode.ROOT
+                MODE_ADB_ID -> InstallMode.ADB
+                else -> InstallMode.SHIZUKU
+            }
             updateInstallMode()
         }
         modeCard.addView(modeGroup)
+
+        shizukuStatus = label(text.get("shizuku_status_checking"), 12f, palette.onSurfaceVariant).apply {
+            setPadding(dp(2), dp(8), dp(2), dp(4))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        modeCard.addView(shizukuStatus)
+        shizukuPermissionButton = tonalButton(text.get("request_shizuku")) { requestShizukuPermission() }
+        modeCard.addView(shizukuPermissionButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { topMargin = dp(8) })
+
         rootStatus = label(text.get("root_status_checking"), 12f, palette.onSurfaceVariant).apply {
             setPadding(dp(2), dp(8), dp(2), dp(4))
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -206,8 +301,10 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(48),
         ).apply { topMargin = dp(8) })
-        modeCard.addView(infoLine(text.get("adb_help")).apply { setPadding(0, dp(14), 0, 0) })
+
+        modeCard.addView(infoLine(text.get("shizuku_help")).apply { setPadding(0, dp(14), 0, 0) })
         modeCard.addView(infoLine(text.get("root_help")).apply { setPadding(0, dp(8), 0, 0) })
+        modeCard.addView(infoLine(text.get("adb_help")).apply { setPadding(0, dp(8), 0, 0) })
         page.addView(modeCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -224,24 +321,17 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
 
-        // Warning card (M3 warning container)
+        // Warning card
         val warningCard = card(palette.warningContainer, palette.warningOutline)
         warningCard.addView(label(text.get("about_warning"), 15f, palette.onWarningContainer, true))
-        warningCard.addView(infoLine(text.get("temporary_warning"), palette.onWarningContainer).apply {
-            setPadding(0, dp(10), 0, 0)
-        })
-        warningCard.addView(infoLine(text.get("backup_warning"), palette.onWarningContainer).apply {
-            setPadding(0, dp(8), 0, 0)
-        })
-        warningCard.addView(infoLine(text.get("risk_warning"), palette.onWarningContainer).apply {
-            setPadding(0, dp(8), 0, 0)
-        })
+        warningCard.addView(infoLine(text.get("temporary_warning"), palette.onWarningContainer).apply { setPadding(0, dp(10), 0, 0) })
+        warningCard.addView(infoLine(text.get("backup_warning"), palette.onWarningContainer).apply { setPadding(0, dp(8), 0, 0) })
+        warningCard.addView(infoLine(text.get("risk_warning"), palette.onWarningContainer).apply { setPadding(0, dp(8), 0, 0) })
         page.addView(warningCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
 
-        // Primary action
         startButton = primaryButton(text.get("start_dsu")) { startDsu() }
         page.addView(startButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -255,6 +345,21 @@ class MainActivity : Activity() {
             setLineSpacing(dp(2).toFloat(), 1f)
         }
         page.addView(progressStatus)
+
+        // Post-install panel
+        postInstallCard = card(palette.primaryContainer, palette.outlineVariant).apply { visibility = View.GONE }
+        postInstallCard.addView(sectionLabel(text.get("post_install_title")))
+        postInstallCard.addView(label(text.get("post_install_body"), 13f, palette.onPrimaryContainer).apply {
+            setPadding(0, dp(10), 0, dp(14))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        })
+        rebootButton = primaryButton(text.get("reboot_dsu")) { confirmReboot() }
+        postInstallCard.addView(rebootButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(52)
+        ))
+        page.addView(postInstallCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
 
         // Command card
         commandCard = card(palette.surfaceContainerHigh, palette.outlineVariant).apply { visibility = View.GONE }
@@ -289,8 +394,11 @@ class MainActivity : Activity() {
         setContentView(scroll)
         updateInstallMode()
     }
+
     private fun selectImage() {
+        cancelPreparation()
         commandCard.visibility = View.GONE
+        postInstallCard.visibility = View.GONE
         chooseButton.isEnabled = false
         preparedImage = null
         systemImageBytes = null
@@ -300,7 +408,16 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/octet-stream"))
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "application/zip",
+                    "application/gzip",
+                    "application/x-gzip",
+                    "application/x-xz",
+                    "application/octet-stream",
+                ),
+            )
         }
         runCatching { startActivityForResult(intent, REQUEST_SELECT_IMAGE) }
             .onFailure {
@@ -332,85 +449,136 @@ class MainActivity : Activity() {
         worker.execute {
             val inspection = runCatching { GsiImageInspector(contentResolver).inspect(uri) }
                 .getOrElse { ImageInspection.Invalid(ImageInspection.Reason.UNSUPPORTED_FORMAT) }
-            val prepared = if (
-                inspection is ImageInspection.Valid &&
-                inspection.image.container != GsiImage.Container.DSU_ARCHIVE
-            ) {
-                runCatching { prepareForAdb(inspection.image) }.getOrNull()
-            } else {
-                null
+            runOnUiThread { handleInspection(inspection) }
+        }
+    }
+
+    private fun handleInspection(inspection: ImageInspection) {
+        when (inspection) {
+            is ImageInspection.Invalid -> {
+                preparedImage = null
+                systemImageBytes = null
+                imageName.text = text.get("invalid_image")
+                imageDetails.text = text.get("image_invalid_detail").format(
+                    text.get(
+                        when (inspection.reason) {
+                            ImageInspection.Reason.UNSUPPORTED_FORMAT -> "reason_unsupported_format"
+                            ImageInspection.Reason.EMPTY_FILE -> "reason_empty_file"
+                            ImageInspection.Reason.INVALID_ARCHIVE -> "reason_invalid_archive"
+                            ImageInspection.Reason.MISSING_SYSTEM_PARTITION -> "reason_missing_system_partition"
+                            ImageInspection.Reason.UNSAFE_ARCHIVE_ENTRY -> "reason_unsafe_archive_entry"
+                        },
+                    ),
+                )
+                chooseButton.isEnabled = true
+                updateSizes()
             }
-            runOnUiThread {
-                when (inspection) {
-                    is ImageInspection.Invalid -> {
-                        preparedImage = null
-                        systemImageBytes = null
-                        imageName.text = text.get("invalid_image")
-                        imageDetails.text = text.get("image_invalid_detail").format(
-                            text.get(
-                                when (inspection.reason) {
-                                    ImageInspection.Reason.UNSUPPORTED_FORMAT -> "reason_unsupported_format"
-                                    ImageInspection.Reason.EMPTY_FILE -> "reason_empty_file"
-                                    ImageInspection.Reason.INVALID_ARCHIVE -> "reason_invalid_archive"
-                                    ImageInspection.Reason.MISSING_SYSTEM_PARTITION -> "reason_missing_system_partition"
-                                    ImageInspection.Reason.UNSAFE_ARCHIVE_ENTRY -> "reason_unsafe_archive_entry"
-                                },
-                            ),
-                        )
-                    }
-                    is ImageInspection.Valid -> {
-                        systemImageBytes = inspection.image.systemImageSizeBytes
-                        preparedImage = prepared?.first
-                        imageName.text = inspection.image.displayName
-                        imageDetails.text = when {
-                            inspection.image.container == GsiImage.Container.DSU_ARCHIVE ->
-                                text.get("archive_unsupported")
-                            prepared == null -> text.get("prepare_error")
-                            else -> text.get("image_ready").format(
-                                inspection.image.partitions.joinToString(),
-                            )
-                        }
-                        SizeConfiguration.recommendedSystemSize(systemImageBytes ?: 0L)?.let { recommended ->
-                            updatingFields = true
-                            systemSizeInput.setText(SizeConfiguration.gbFromBytes(recommended))
-                            updatingFields = false
-                        }
-                    }
+            is ImageInspection.Valid -> {
+                val image = inspection.image
+                systemImageBytes = image.systemImageSizeBytes
+                imageName.text = image.displayName
+                imageDetails.text = when (image.container) {
+                    GsiImage.Container.DSU_ARCHIVE -> text.get("zip_dsu_detected")
+                    else -> text.get("preparing_image")
+                }
+                // Prefill recommended size if known now
+                SizeConfiguration.recommendedSystemSize(systemImageBytes ?: 0L)?.let { recommended ->
+                    updatingFields = true
+                    systemSizeInput.setText(SizeConfiguration.gbFromBytes(recommended))
+                    updatingFields = false
                 }
                 updateSizes()
+                startPreparation(image)
             }
         }
     }
 
-    private fun prepareForAdb(image: GsiImage): Pair<File, Long> {
-        require(image.container != GsiImage.Container.DSU_ARCHIVE) {
-            "ZIP"
-        }
+    private fun startPreparation(image: GsiImage) {
+        cancelPreparation()
+        preparationRow.visibility = View.VISIBLE
+        preparationBar.isIndeterminate = true
+        preparationBar.progress = 0
+        preparationText.text = text.get("preparing_image")
+        chooseButton.isEnabled = false
+        startButton.isEnabled = false
+
         val directory = getExternalFilesDir("dsu") ?: filesDir.resolve("dsu")
-        if (!directory.exists() && !directory.mkdirs()) error("Storage unavailable")
+        if (!directory.exists()) directory.mkdirs()
         val destination = File(directory, "system.raw.gz")
-        var rawSize = 0L
-        contentResolver.openInputStream(image.source)?.buffered()?.use { input ->
-            FileOutputStream(destination).buffered().use { output ->
-                when (image.container) {
-                    GsiImage.Container.GZIP_IMAGE -> {
-                        input.copyTo(output)
-                        rawSize = image.systemImageSizeBytes ?: error("Unknown image size")
+        val extractZip = image.container == GsiImage.Container.DSU_ARCHIVE || image.container == GsiImage.Container.ZIP_IMAGE
+        val preparer = ImagePreparer(contentResolver)
+
+        val job = uiScope.launch {
+            val collector = launch {
+                preparer.progress.collect { p -> updatePreparationUi(p) }
+            }
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    preparer.prepare(image, destination, extractZipEntry = extractZip)
+                }
+                preparedImage = result.file
+                // Update size from actual extracted bytes (important for ZIP/XZ where size was unknown)
+                if (result.rawSizeBytes > 0L) {
+                    systemImageBytes = result.rawSizeBytes
+                    val recommended = SizeConfiguration.recommendedSystemSize(result.rawSizeBytes)
+                    if (recommended != null) {
+                        updatingFields = true
+                        systemSizeInput.setText(SizeConfiguration.gbFromBytes(recommended))
+                        updatingFields = false
                     }
-                    GsiImage.Container.RAW_IMAGE -> GZIPOutputStream(output).use { gzip ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            rawSize = Math.addExact(rawSize, count.toLong())
-                            gzip.write(buffer, 0, count)
-                        }
-                    }
-                    GsiImage.Container.DSU_ARCHIVE -> error("Unsupported ZIP image")
+                }
+                preparationRow.visibility = View.GONE
+                imageDetails.text = text.get("image_ready").format(image.partitions.joinToString())
+                progressStatus.text = text.get("preparation_done")
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                preparedImage = null
+                preparationRow.visibility = View.GONE
+                imageDetails.text = text.get("preparation_cancelled")
+                progressStatus.text = text.get("preparation_cancelled")
+            } catch (_: Throwable) {
+                preparedImage = null
+                preparationRow.visibility = View.GONE
+                imageDetails.text = text.get("prepare_error")
+                progressStatus.text = text.get("prepare_error")
+            } finally {
+                collector.cancel()
+                chooseButton.isEnabled = true
+                updateSizes()
+            }
+        }
+        preparationJob = job
+    }
+
+    private fun updatePreparationUi(p: PreparationProgress) {
+        when (p.phase) {
+            PreparationProgress.Phase.PREPARING -> {
+                preparationRow.visibility = View.VISIBLE
+                val pct = p.percent
+                if (pct != null) {
+                    preparationBar.isIndeterminate = false
+                    preparationBar.progress = pct
+                    preparationText.text = text.get("extracting_image").format(pct.toString())
+                } else {
+                    preparationBar.isIndeterminate = true
+                    val mb = p.bytesProcessed / (1024 * 1024)
+                    preparationText.text = text.get("extracting_image_bytes").format("${mb} MB")
                 }
             }
-        } ?: error("Unable to open image")
-        return destination to rawSize
+            PreparationProgress.Phase.DONE -> {
+                preparationBar.isIndeterminate = false
+                preparationBar.progress = 100
+            }
+            PreparationProgress.Phase.ERROR,
+            PreparationProgress.Phase.CANCELLED,
+            PreparationProgress.Phase.IDLE -> { /* handled by caller */ }
+        }
+    }
+
+    private fun cancelPreparation() {
+        preparationJob?.cancel()
+        preparationJob = null
+        preparationRow.visibility = View.GONE
+        chooseButton.isEnabled = true
     }
 
     private fun updateSizes() {
@@ -465,11 +633,94 @@ class MainActivity : Activity() {
         return storageDirectory.usableSpace.coerceAtLeast(0L)
     }
 
+    private fun refreshDiagnostics() {
+        if (!::diagStatus.isInitialized) return
+        worker.execute {
+            val report = runCatching { DeviceCompatibilityChecker.check(this) }.getOrNull()
+            runOnUiThread {
+                val sb = StringBuilder()
+                fun line(name: String, value: String) {
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(name).append(": ").append(value)
+                }
+                val dyn = when (report?.dynamicPartitions) {
+                    true -> text.get("diag_yes")
+                    false -> text.get("diag_no")
+                    null -> text.get("diag_unknown")
+                }
+                val dsu = if (report?.dsuActivityAvailable == true) text.get("diag_yes") else text.get("diag_no")
+                line(text.get("diag_dynamic"), dyn)
+                line(text.get("diag_dsu_activity"), dsu)
+                line(text.get("diag_root"), rootStateLabel())
+                line(text.get("diag_shizuku"), shizukuStateLabel())
+                report?.notes?.forEach { note ->
+                    sb.append("\n• ").append(text.get(note.key))
+                }
+                diagStatus.text = sb.toString()
+            }
+        }
+    }
+
+    private fun rootStateLabel(): String = when {
+        checkingRoot -> text.get("root_status_checking")
+        rootGranted -> text.get("diag_yes")
+        rootDetected -> text.get("root_status_unverified")
+        else -> text.get("diag_no")
+    }
+
+    private fun shizukuStateLabel(): String = when {
+        checkingShizuku -> text.get("shizuku_status_checking")
+        shizukuGranted -> text.get("diag_yes")
+        shizukuRunning -> text.get("shizuku_status_denied")
+        shizukuInstalled -> text.get("shizuku_status_not_running")
+        else -> text.get("diag_no")
+    }
+
+    private fun refreshShizukuState() {
+        checkingShizuku = false
+        shizukuInstalled = ShizukuExecutor.isInstalled(this)
+        shizukuRunning = ShizukuExecutor.isRunning()
+        shizukuGranted = ShizukuExecutor.hasPermission()
+        if (::shizukuStatus.isInitialized) updateInstallMode()
+        if (::diagStatus.isInitialized) refreshDiagnostics()
+    }
+
+    private fun requestShizukuPermission() {
+        if (!shizukuRunning) {
+            refreshShizukuState()
+            Toast.makeText(this, text.get(if (!shizukuInstalled) "shizuku_status_missing" else "shizuku_status_not_running"), Toast.LENGTH_LONG).show()
+            return
+        }
+        if (shizukuGranted) {
+            refreshShizukuState()
+            return
+        }
+        val requested = ShizukuExecutor.requestPermission()
+        if (!requested) {
+            Toast.makeText(this, text.get("shizuku_status_denied"), Toast.LENGTH_LONG).show()
+        }
+        refreshShizukuState()
+    }
+
     private fun updateInstallMode() {
         if (!::rootPermissionButton.isInitialized) return
-        val isRootMode = installMode == InstallMode.ROOT
-        rootStatus.visibility = if (isRootMode) View.VISIBLE else View.GONE
-        rootPermissionButton.visibility = if (isRootMode) View.VISIBLE else View.GONE
+        val isShizuku = installMode == InstallMode.SHIZUKU
+        val isRoot = installMode == InstallMode.ROOT
+
+        shizukuStatus.visibility = if (isShizuku) View.VISIBLE else View.GONE
+        shizukuPermissionButton.visibility = if (isShizuku) View.VISIBLE else View.GONE
+        rootStatus.visibility = if (isRoot) View.VISIBLE else View.GONE
+        rootPermissionButton.visibility = if (isRoot) View.VISIBLE else View.GONE
+
+        shizukuStatus.text = when {
+            shizukuGranted -> text.get("shizuku_status_granted")
+            shizukuRunning -> text.get("shizuku_status_denied")
+            shizukuInstalled -> text.get("shizuku_status_not_running")
+            else -> text.get("shizuku_status_missing")
+        }
+        shizukuStatus.setTextColor(if (shizukuGranted) palette.success else palette.onSurfaceVariant)
+        shizukuPermissionButton.isEnabled = shizukuRunning && !shizukuGranted
+
         rootStatus.text = when {
             checkingRoot -> text.get("root_status_checking")
             rootGranted -> text.get("root_status_granted")
@@ -478,6 +729,7 @@ class MainActivity : Activity() {
         }
         rootStatus.setTextColor(if (rootGranted) palette.success else palette.onSurfaceVariant)
         rootPermissionButton.isEnabled = rootDetected && !checkingRoot
+
         if (::commandCard.isInitialized) {
             commandCard.visibility = if (
                 installMode == InstallMode.ADB &&
@@ -485,6 +737,13 @@ class MainActivity : Activity() {
                 startButton.isEnabled
             ) View.VISIBLE else View.GONE
         }
+        updateRebootAvailability()
+    }
+
+    private fun updateRebootAvailability() {
+        if (!::rebootButton.isInitialized) return
+        val canReboot = rootGranted || shizukuGranted
+        rebootButton.isEnabled = canReboot
     }
 
     private fun updateCommand() {
@@ -514,6 +773,7 @@ class MainActivity : Activity() {
                 rootDetected = detected
                 checkingRoot = false
                 updateInstallMode()
+                refreshDiagnostics()
             }
         }
     }
@@ -542,34 +802,52 @@ class MainActivity : Activity() {
                 rootStatus.text = text.get(if (granted) "root_status_granted" else "root_status_denied")
                 rootStatus.setTextColor(if (granted) palette.success else palette.error)
                 rootPermissionButton.isEnabled = rootDetected
-                if (!granted) Toast.makeText(
-                    this,
-                    text.get("root_status_denied"),
-                    Toast.LENGTH_LONG,
-                ).show()
+                if (!granted) Toast.makeText(this, text.get("root_status_denied"), Toast.LENGTH_LONG).show()
                 updateInstallMode()
+                refreshDiagnostics()
             }
         }
     }
 
     private fun startDsu() {
         if (!startButton.isEnabled || preparedImage == null) return
-        if (installMode == InstallMode.ROOT && !rootGranted) {
-            if (!rootDetected) {
-                progressStatus.text = text.get("root_status_missing")
-                Toast.makeText(this, text.get("root_status_missing"), Toast.LENGTH_LONG).show()
-            } else {
-                progressStatus.text = text.get("root_required")
-                requestRootPermission()
+        when (installMode) {
+            InstallMode.SHIZUKU -> {
+                if (!shizukuRunning) {
+                    progressStatus.text = text.get(if (!shizukuInstalled) "shizuku_status_missing" else "shizuku_status_not_running")
+                    refreshShizukuState()
+                    return
+                }
+                if (!shizukuGranted) {
+                    progressStatus.text = text.get("shizuku_required")
+                    requestShizukuPermission()
+                    return
+                }
             }
-            return
+            InstallMode.ROOT -> {
+                if (!rootGranted) {
+                    if (!rootDetected) {
+                        progressStatus.text = text.get("root_status_missing")
+                        Toast.makeText(this, text.get("root_status_missing"), Toast.LENGTH_LONG).show()
+                    } else {
+                        progressStatus.text = text.get("root_required")
+                        requestRootPermission()
+                    }
+                    return
+                }
+            }
+            InstallMode.ADB -> { /* no preflight */ }
         }
         AlertDialog.Builder(this)
             .setTitle(text.get("confirm_title"))
             .setMessage("${text.get("confirm_message")}\n\n${text.get("confirm_backup")}")
             .setNegativeButton(text.get("cancel"), null)
             .setPositiveButton(text.get("continue")) { _, _ ->
-                if (installMode == InstallMode.ADB) copyAdbCommand() else installWithRoot()
+                when (installMode) {
+                    InstallMode.ADB -> copyAdbCommand()
+                    InstallMode.ROOT -> installWithRoot()
+                    InstallMode.SHIZUKU -> installWithShizuku()
+                }
             }
             .show()
     }
@@ -615,6 +893,7 @@ class MainActivity : Activity() {
                 startButton.isEnabled = true
                 result.onSuccess {
                     progressStatus.text = text.get("install_started")
+                    postInstallCard.visibility = View.VISIBLE
                 }.onFailure {
                     progressStatus.text = text.get("install_error").format(
                         it.message?.takeIf { message -> message.isNotBlank() }
@@ -622,6 +901,76 @@ class MainActivity : Activity() {
                     )
                 }
                 updateSizes()
+                updateRebootAvailability()
+            }
+        }
+    }
+
+    private fun installWithShizuku() {
+        val file = preparedImage ?: return
+        val systemBytes = SizeConfiguration.bytesFromGb(systemSizeInput.text.toString()) ?: return
+        val userdataBytes = SizeConfiguration.bytesFromGb(userdataSizeInput.text.toString()) ?: return
+        progressStatus.text = text.get("shizuku_command_running")
+        startButton.isEnabled = false
+        worker.execute {
+            val result = ShizukuExecutor.run(
+                InstallCommand.shizuku(file.absolutePath, systemBytes, userdataBytes),
+            )
+            runOnUiThread {
+                startButton.isEnabled = true
+                result.onSuccess {
+                    progressStatus.text = text.get("install_started")
+                    postInstallCard.visibility = View.VISIBLE
+                }.onFailure {
+                    progressStatus.text = text.get("install_error").format(
+                        it.message?.takeIf { message -> message.isNotBlank() }
+                            ?: text.get("install_unavailable"),
+                    )
+                }
+                updateSizes()
+                updateRebootAvailability()
+            }
+        }
+    }
+
+    private fun confirmReboot() {
+        if (!rootGranted && !shizukuGranted) return
+        AlertDialog.Builder(this)
+            .setTitle(text.get("reboot_confirm_title"))
+            .setMessage(text.get("reboot_confirm_message"))
+            .setNegativeButton(text.get("cancel"), null)
+            .setPositiveButton(text.get("continue")) { _, _ -> rebootIntoDsu() }
+            .show()
+    }
+
+    private fun rebootIntoDsu() {
+        progressStatus.text = text.get("reboot_running")
+        rebootButton.isEnabled = false
+        worker.execute {
+            val result: Result<String> = when {
+                shizukuGranted -> ShizukuExecutor.run(InstallCommand.rebootShizuku())
+                rootGranted -> runCatching {
+                    val process = ProcessBuilder(*InstallCommand.rebootRoot())
+                        .redirectErrorStream(true)
+                        .start()
+                    val completed = process.waitFor(30, TimeUnit.SECONDS)
+                    if (!completed) {
+                        process.destroyForcibly()
+                        error("Timed out")
+                    }
+                    val output = process.inputStream.bufferedReader().use { it.readText() }
+                    if (process.exitValue() != 0) error(output.ifBlank { "exit ${process.exitValue()}" })
+                    output
+                }
+                else -> Result.failure(IllegalStateException("No privileged executor available"))
+            }
+            runOnUiThread {
+                rebootButton.isEnabled = true
+                result.onFailure {
+                    progressStatus.text = text.get("reboot_error").format(it.message ?: "")
+                    Toast.makeText(this, text.get("reboot_error").format(it.message ?: ""), Toast.LENGTH_LONG).show()
+                }
+                updateRebootAvailability()
             }
         }
     }
@@ -659,6 +1008,7 @@ class MainActivity : Activity() {
             .setNegativeButton(text.get("cancel"), null)
             .show()
     }
+
     private fun sizeInput(hint: String) = EditText(this).apply {
         this.hint = hint
         textSize = 15f
@@ -711,24 +1061,6 @@ class MainActivity : Activity() {
         elevation = 0f
         minHeight = 0
         minimumHeight = 0
-        setPadding(dp(16), dp(10), dp(16), dp(10))
-        setOnClickListener { onClick() }
-    }
-
-    private fun button(
-        title: String,
-        backgroundColor: Int,
-        textColor: Int,
-        onClick: () -> Unit,
-    ) = Button(this).apply {
-        text = title
-        textSize = 14f
-        isAllCaps = false
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        setTextColor(textColor)
-        background = rounded(backgroundColor, 20)
-        stateListAnimator = null
-        elevation = 0f
         setPadding(dp(16), dp(10), dp(16), dp(10))
         setOnClickListener { onClick() }
     }
@@ -810,10 +1142,24 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
+    override fun onResume() {
+        super.onResume()
+        if (::diagStatus.isInitialized) {
+            refreshShizukuState()
+            refreshDiagnostics()
+        }
+    }
+
     override fun onDestroy() {
+        try {
+            Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        } catch (_: Throwable) { }
+        preparationJob?.cancel()
+        uiScope.cancel()
         worker.shutdownNow()
         super.onDestroy()
     }
+
     private inner class LogoView(context: Context) : View(context) {
         private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas: android.graphics.Canvas) {
@@ -824,17 +1170,14 @@ class MainActivity : Activity() {
             val cy = h * .5f
             val radius = w * .5f
 
-            // Background container (tonal dark, Material U3 squircle feel)
             paint.style = android.graphics.Paint.Style.FILL
             paint.color = Color.rgb(18, 26, 46)
             canvas.drawRoundRect(android.graphics.RectF(0f, 0f, w, h), radius * .42f, radius * .42f, paint)
 
-            // Subtle inner surface
             paint.color = Color.rgb(28, 40, 68)
             val inset = w * .08f
             canvas.drawRoundRect(android.graphics.RectF(inset, inset, w - inset, h - inset), radius * .34f, radius * .34f, paint)
 
-            // Outer glow hex
             val r = w * .30f
             fun hex(scale: Float): android.graphics.Path = android.graphics.Path().apply {
                 val rr = r * scale
@@ -850,26 +1193,21 @@ class MainActivity : Activity() {
             paint.alpha = 90
             canvas.drawPath(hex(1.08f), paint)
 
-            // Main hex
             paint.alpha = 255
             paint.color = Color.rgb(78, 114, 240)
             canvas.drawPath(hex(1f), paint)
 
-            // Inner highlight hex
             paint.color = Color.rgb(138, 167, 255)
             paint.alpha = 70
             canvas.drawPath(hex(0.72f), paint)
             paint.alpha = 255
 
-            // Luminous core ring
             paint.color = Color.rgb(220, 232, 255)
             canvas.drawCircle(cx, cy, r * .46f, paint)
 
-            // Core
             paint.color = Color.WHITE
             canvas.drawCircle(cx, cy, r * .30f, paint)
 
-            // Sparkle (4-point star)
             fun sparkle(sx: Float, sy: Float, size: Float, color: Int) {
                 paint.color = color
                 val p = android.graphics.Path().apply {
@@ -891,7 +1229,6 @@ class MainActivity : Activity() {
     }
 
     private inner class Palette {
-        // Material 3 expressive tonal palette (blue seed)
         val surface = Color.rgb(247, 249, 255)
         val surfaceContainerLowest = Color.rgb(255, 255, 255)
         val surfaceContainerLow = Color.rgb(242, 245, 252)
@@ -922,8 +1259,9 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_SELECT_IMAGE = 1001
-        const val MODE_ADB_ID = 1002
+        const val MODE_SHIZUKU_ID = 1002
         const val MODE_ROOT_ID = 1003
+        const val MODE_ADB_ID = 1004
         const val PREFERENCES = "luminus_settings"
         const val KEY_LANGUAGE = "language"
     }

@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão sem prefixo v (padrão: 2.3.0)'
+        description: 'Versão sem prefixo v (padrão: 2.4.0)'
         required: true
         type: string
-        default: '2.3.0'
+        default: '2.4.0'
 
 permissions:
   contents: write
@@ -23,7 +23,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Informe uma versão válida, como 2.3.0, 2.3.1 ou 2.3.0-rc.1" >&2
+            echo "Informe uma versão válida, como 2.4.0, 2.4.1 ou 2.4.0-rc.1" >&2
             exit 1
           fi
 
