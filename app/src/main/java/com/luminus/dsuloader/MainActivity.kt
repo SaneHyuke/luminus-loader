@@ -33,6 +33,7 @@ import com.luminus.dsuloader.image.GsiImage
 import com.luminus.dsuloader.image.GsiImageInspector
 import com.luminus.dsuloader.image.ImageInspection
 import com.luminus.dsuloader.image.ImagePreparer
+import com.luminus.dsuloader.image.GsiMetadataInspector
 import com.luminus.dsuloader.image.PreparationProgress
 import com.luminus.dsuloader.install.InstallCommand
 import com.luminus.dsuloader.install.InstallMode
@@ -41,6 +42,8 @@ import com.luminus.dsuloader.localization.AppLanguage
 import com.luminus.dsuloader.localization.AppText
 import com.luminus.dsuloader.localization.LanguageResolver
 import com.luminus.dsuloader.storage.CacheStorageManager
+import com.luminus.dsuloader.download.UrlImageDownloader
+import android.net.Uri
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +51,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import rikka.shizuku.Shizuku
 import java.io.File
 import java.util.concurrent.Executors
@@ -83,6 +88,8 @@ class MainActivity : Activity() {
     private lateinit var postInstallCard: LinearLayout
     private lateinit var diagStatus: TextView
     private lateinit var cacheStatus: TextView
+    private lateinit var gsiInfoStatus: TextView
+    private lateinit var gsiInfoCard: LinearLayout
     private lateinit var palette: Palette
 
     private var preparedImage: File? = null
@@ -220,14 +227,35 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(16) })
 
+        gsiInfoCard = card().apply { visibility = View.GONE }
+        gsiInfoCard.addView(sectionLabel(text.get("gsi_info_title")))
+        gsiInfoStatus = label("", 13f, palette.onSurfaceVariant).apply {
+            setPadding(0, dp(12), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        gsiInfoCard.addView(gsiInfoStatus)
+        page.addView(gsiInfoCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
+
         chooseButton = primaryButton(text.get("choose_image")) { selectImage() }
         page.addView(chooseButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(56),
         ).apply {
             topMargin = dp(14)
-            bottomMargin = dp(20)
+            bottomMargin = dp(10)
         })
+        val urlButton = tonalButton(text.get("download_url")) { showDownloadUrlDialog() }
+        page.addView(urlButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(48),
+        ).apply { bottomMargin = dp(8) })
+        val sourcesButton = tonalButton(text.get("sources_title")) { showGsiSourcesDialog() }
+        page.addView(sourcesButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(48),
+        ).apply { bottomMargin = dp(20) })
 
         // Sizes card
         val sizeCard = card()
@@ -434,6 +462,7 @@ class MainActivity : Activity() {
         preparedImage = null
         systemImageBytes = null
         directZipMode = false
+        if (::gsiInfoCard.isInitialized) gsiInfoCard.visibility = View.GONE
         imageName.text = text.get("verifying_image")
         imageDetails.text = text.get("preparing_image")
         updateSizes()
@@ -491,6 +520,7 @@ class MainActivity : Activity() {
                 preparedImage = null
                 systemImageBytes = null
                 directZipMode = false
+                if (::gsiInfoCard.isInitialized) gsiInfoCard.visibility = View.GONE
                 imageName.text = text.get("invalid_image")
                 imageDetails.text = text.get("image_invalid_detail").format(
                     text.get(
@@ -583,6 +613,7 @@ class MainActivity : Activity() {
                 imageDetails.text = if (result.wasSparse) "$baseReady
 ${text.get("sparse_converted")}" else baseReady
                 progressStatus.text = text.get("preparation_done")
+                inspectPreparedImage(result.file)
             } catch (_: kotlinx.coroutines.CancellationException) {
                 preparedImage = null
                 preparationRow.visibility = View.GONE
@@ -1039,6 +1070,33 @@ ${text.get("sparse_converted")}" else baseReady
         }
     }
 
+    private fun inspectPreparedImage(file: File) {
+        if (!::gsiInfoCard.isInitialized) return
+        gsiInfoCard.visibility = View.VISIBLE
+        gsiInfoStatus.text = text.get("gsi_info_scanning")
+        worker.execute {
+            val meta = GsiMetadataInspector.inspectPreparedImage(file)
+            runOnUiThread {
+                if (meta.isEmpty()) {
+                    gsiInfoStatus.text = text.get("gsi_info_unknown")
+                    return@runOnUiThread
+                }
+                val lines = mutableListOf<String>()
+                meta.androidVersion?.let { lines += "${text.get("gsi_info_version")}: $it" }
+                meta.cpuAbi?.let { lines += "${text.get("gsi_info_arch")}: $it" }
+                meta.securityPatch?.let { lines += "${text.get("gsi_info_patch")}: $it" }
+                val build = meta.displayId ?: meta.buildId
+                build?.let { lines += "${text.get("gsi_info_build")}: $it" }
+                val compat = GsiMetadataInspector.isAbiCompatible(meta.cpuAbi, android.os.Build.SUPPORTED_ABIS.toList())
+                if (compat == false) {
+                    lines += ""
+                    lines += text.get("gsi_info_abi_mismatch").format(meta.cpuAbi ?: "?", android.os.Build.SUPPORTED_ABIS.joinToString())
+                }
+                gsiInfoStatus.text = if (lines.isEmpty()) text.get("gsi_info_unknown") else lines.joinToString("\n")
+            }
+        }
+    }
+
     private fun refreshCacheStatus() {
         if (!::cacheStatus.isInitialized) return
         val used = CacheStorageManager.usedBytes(this)
@@ -1058,9 +1116,137 @@ ${text.get("sparse_converted")}" else baseReady
                 imageName.text = text.get("no_image")
                 imageDetails.text = text.get("choose_hint")
                 progressStatus.text = text.get("cache_cleared")
+                if (::gsiInfoCard.isInitialized) gsiInfoCard.visibility = View.GONE
                 updateSizes()
                 refreshCacheStatus()
             }
+            .show()
+    }
+
+    private fun showDownloadUrlDialog() {
+        val input = EditText(this).apply {
+            hint = text.get("download_url_hint")
+            setSingleLine(true)
+            setTextColor(palette.onSurface)
+            setHintTextColor(palette.onSurfaceVariant)
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle(text.get("download_url_title"))
+            .setView(container)
+            .setNegativeButton(text.get("cancel"), null)
+            .setPositiveButton(text.get("download_start")) { _, _ ->
+                val url = input.text?.toString()?.trim().orEmpty()
+                if (!UrlImageDownloader.isSupportedImageUrl(url)) {
+                    Toast.makeText(this, text.get("download_invalid_url"), Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                startDownload(url)
+            }
+            .show()
+    }
+
+    private fun startDownload(url: String) {
+        cancelPreparation()
+        commandCard.visibility = View.GONE
+        postInstallCard.visibility = View.GONE
+        if (::gsiInfoCard.isInitialized) gsiInfoCard.visibility = View.GONE
+        preparedImage = null
+        systemImageBytes = null
+        directZipMode = false
+        chooseButton.isEnabled = false
+        preparationRow.visibility = View.VISIBLE
+        preparationBar.isIndeterminate = true
+        preparationBar.progress = 0
+        preparationText.text = text.get("preparing_image")
+        imageName.text = UrlImageDownloader.guessFileName(url)
+        imageDetails.text = text.get("preparing_image")
+        updateSizes()
+
+        val directory = getExternalFilesDir("dsu") ?: filesDir.resolve("dsu")
+        if (!directory.exists()) directory.mkdirs()
+        val dest = File(directory, UrlImageDownloader.guessFileName(url))
+
+        val job = uiScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val ctx = currentCoroutineContext()
+                    UrlImageDownloader.download(
+                        url = url,
+                        destination = dest,
+                        shouldCancel = { !ctx.isActive },
+                        onProgress = { p ->
+                            runOnUiThread { updateDownloadUi(p) }
+                        },
+                    )
+                }
+                preparationRow.visibility = View.GONE
+                chooseButton.isEnabled = true
+                progressStatus.text = text.get("preparation_done")
+                // Feed into normal inspection/preparation flow
+                val uri = Uri.fromFile(result)
+                worker.execute {
+                    val inspection = runCatching { GsiImageInspector(contentResolver).inspect(uri) }
+                        .getOrElse { ImageInspection.Invalid(ImageInspection.Reason.UNSUPPORTED_FORMAT) }
+                    runOnUiThread { handleInspection(inspection) }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                preparationRow.visibility = View.GONE
+                chooseButton.isEnabled = true
+                progressStatus.text = text.get("preparation_cancelled")
+                imageDetails.text = text.get("preparation_cancelled")
+            } catch (t: Throwable) {
+                preparationRow.visibility = View.GONE
+                chooseButton.isEnabled = true
+                progressStatus.text = text.get("download_error").format(t.message ?: "")
+                imageDetails.text = text.get("download_error").format(t.message ?: "")
+            } finally {
+                refreshCacheStatus()
+            }
+        }
+        preparationJob = job
+    }
+
+    private fun updateDownloadUi(p: com.luminus.dsuloader.download.DownloadProgress) {
+        preparationRow.visibility = View.VISIBLE
+        val pct = p.percent
+        if (pct != null) {
+            preparationBar.isIndeterminate = false
+            preparationBar.progress = pct
+            preparationText.text = text.get("downloading").format(pct.toString())
+        } else {
+            preparationBar.isIndeterminate = true
+            val mb = p.bytesRead / (1024 * 1024)
+            preparationText.text = text.get("downloading_bytes").format("${mb} MB")
+        }
+    }
+
+    private fun showGsiSourcesDialog() {
+        val sources = arrayOf(
+            "TrebleDroid / phhusson (GitHub)",
+            "LineageOS GSI (AndyYan)",
+            "PixelOS GSI",
+            "Evolution X GSI",
+        )
+        val urls = arrayOf(
+            "https://github.com/phhusson/treble_experimentations/releases",
+            "https://sourceforge.net/projects/andyyan-gsi/files/",
+            "https://github.com/MisterZtr/PixelOS_gsi/releases",
+            "https://github.com/ahnet-69/EvolutionX-GSI/releases",
+        )
+        AlertDialog.Builder(this)
+            .setTitle(text.get("sources_title"))
+            .setItems(sources) { _, which ->
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(urls[which]))
+                runCatching { startActivity(intent) }
+            }
+            .setNeutralButton("OK", null)
+            .setMessage(text.get("sources_tip"))
+            .setNegativeButton(text.get("cancel"), null)
             .show()
     }
 

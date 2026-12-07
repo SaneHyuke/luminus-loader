@@ -121,15 +121,22 @@ class GsiImageInspector(private val resolver: ContentResolver) {
         return total
     }
 
-    private fun displayName(uri: Uri): String? = resolver.query(
-        uri,
-        arrayOf(OpenableColumns.DISPLAY_NAME),
-        null,
-        null,
-        null,
-    )?.use { cursor ->
-        if (!cursor.moveToFirst()) return@use null
-        cursor.getString(0)
+    private fun displayName(uri: Uri): String? {
+        val fromProvider = try {
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                cursor.getString(0)
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        return fromProvider ?: uri.lastPathSegment?.substringAfterLast('/')
     }
 
     private companion object {
