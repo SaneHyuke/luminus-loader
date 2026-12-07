@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão sem prefixo v (padrão: 2.4.0)'
+        description: 'Versão sem prefixo v (padrão: 2.5.0)'
         required: true
         type: string
-        default: '2.4.0'
+        default: '2.5.0'
 
 permissions:
   contents: write
@@ -23,7 +23,7 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
         run: |
           if [[ ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Informe uma versão válida, como 2.4.0, 2.4.1 ou 2.4.0-rc.1" >&2
+            echo "Informe uma versão válida, como 2.5.0, 2.5.1 ou 2.5.0-rc.1" >&2
             exit 1
           fi
 
@@ -39,19 +39,56 @@ jobs:
         with:
           packages: 'platforms;android-37.0 build-tools;37.0.0'
 
-      - name: Build APK
+      - name: Prepare signing (optional)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "keystore=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets not found; fallback to debug APK."
+          fi
+
+      - name: Build release APK (signed)
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          KEYSTORE_PATH: ${{ steps.signing.outputs.keystore }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleRelease
+
+      - name: Build debug APK (fallback)
+        if: steps.signing.outputs.enabled != 'true'
         run: ./gradlew --no-daemon assembleDebug
 
       - name: Name release APK
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-        run: cp app/build/outputs/apk/debug/*.apk "LUMINUS-DSU-Loader-${RELEASE_VERSION}-debug.apk"
+          SIGNED: ${{ steps.signing.outputs.enabled }}
+        run: |
+          if [[ "$SIGNED" == "true" ]]; then
+            cp app/build/outputs/apk/release/*.apk "LUMINUS-DSU-Loader-${RELEASE_VERSION}-release.apk"
+            echo "APK_NAME=LUMINUS-DSU-Loader-${RELEASE_VERSION}-release.apk" >> "$GITHUB_ENV"
+            echo "ARTIFACT_NAME=luminus-dsu-loader-${RELEASE_VERSION}-release" >> "$GITHUB_ENV"
+          else
+            cp app/build/outputs/apk/debug/*.apk "LUMINUS-DSU-Loader-${RELEASE_VERSION}-debug.apk"
+            echo "APK_NAME=LUMINUS-DSU-Loader-${RELEASE_VERSION}-debug.apk" >> "$GITHUB_ENV"
+            echo "ARTIFACT_NAME=luminus-dsu-loader-${RELEASE_VERSION}-debug" >> "$GITHUB_ENV"
+          fi
 
       - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: luminus-dsu-loader-${{ inputs.version }}-debug
-          path: LUMINUS-DSU-Loader-${{ inputs.version }}-debug.apk
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
 
       - name: Create tag and GitHub release
@@ -61,7 +98,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: LUMINUS DSU Loader v${{ inputs.version }}
           generate_release_notes: true
-          files: LUMINUS-DSU-Loader-${{ inputs.version }}-debug.apk
+          files: ${{ env.APK_NAME }}
 
       - name: Notify Telegram channel
         env:
@@ -70,6 +107,10 @@ jobs:
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/v${{ inputs.version }}
         run: |
+          if [[ -z "$TELEGRAM_BOT_TOKEN" || -z "$TELEGRAM_CHANNEL_ID" ]]; then
+            echo "Telegram secrets not configured; skipping."
+            exit 0
+          fi
           message="$(printf '🚀 LUMINUS DSU Loader v%s foi lançado!\nBaixe o APK e veja as notas da versão:\n%s' "$RELEASE_VERSION" "$RELEASE_URL")"
           payload="$(jq -n \
             --arg chat_id "$TELEGRAM_CHANNEL_ID" \

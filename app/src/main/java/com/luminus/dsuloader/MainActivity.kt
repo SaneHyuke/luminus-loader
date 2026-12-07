@@ -40,6 +40,7 @@ import com.luminus.dsuloader.install.ShizukuExecutor
 import com.luminus.dsuloader.localization.AppLanguage
 import com.luminus.dsuloader.localization.AppText
 import com.luminus.dsuloader.localization.LanguageResolver
+import com.luminus.dsuloader.storage.CacheStorageManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +82,7 @@ class MainActivity : Activity() {
     private lateinit var cancelPrepareButton: Button
     private lateinit var postInstallCard: LinearLayout
     private lateinit var diagStatus: TextView
+    private lateinit var cacheStatus: TextView
     private lateinit var palette: Palette
 
     private var preparedImage: File? = null
@@ -95,7 +97,7 @@ class MainActivity : Activity() {
     private var updatingFields = false
     private var installMode = InstallMode.SHIZUKU
     private var preparationJob: Job? = null
-    private var lastInstallMode: InstallMode? = null
+    private var directZipMode = false
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuExecutor.PERMISSION_REQUEST_CODE) {
@@ -238,6 +240,19 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(56),
         ).apply { topMargin = dp(12) })
+        val presetsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, 0)
+        }
+        listOf("2", "4", "8", "16").forEachIndexed { index, value ->
+            val preset = tonalButton("${value}G") {
+                userdataSizeInput.setText(value)
+            }
+            presetsRow.addView(preset, LinearLayout.LayoutParams(0, dp(40), 1f).apply {
+                marginStart = if (index == 0) 0 else dp(8)
+            })
+        }
+        sizeCard.addView(presetsRow)
         sizeHelp = label(text.get("size_waiting"), 12f, palette.onSurfaceVariant).apply {
             setPadding(dp(2), dp(14), dp(2), 0)
             setLineSpacing(dp(2).toFloat(), 1f)
@@ -387,12 +402,28 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(18) })
 
+        // Cache card
+        val cacheCard = card()
+        cacheCard.addView(sectionLabel(text.get("cache_title")))
+        cacheStatus = label("", 13f, palette.onSurfaceVariant).apply {
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        cacheCard.addView(cacheStatus)
+        val clearCacheButton = tonalButton(text.get("clear_cache")) { confirmClearCache() }
+        cacheCard.addView(clearCacheButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ))
+        page.addView(cacheCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
+
         page.addView(label(text.get("made_by"), 12f, palette.onSurfaceVariant).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(28), 0, dp(4))
         })
         setContentView(scroll)
         updateInstallMode()
+        refreshCacheStatus()
     }
 
     private fun selectImage() {
@@ -402,6 +433,7 @@ class MainActivity : Activity() {
         chooseButton.isEnabled = false
         preparedImage = null
         systemImageBytes = null
+        directZipMode = false
         imageName.text = text.get("verifying_image")
         imageDetails.text = text.get("preparing_image")
         updateSizes()
@@ -458,6 +490,7 @@ class MainActivity : Activity() {
             is ImageInspection.Invalid -> {
                 preparedImage = null
                 systemImageBytes = null
+                directZipMode = false
                 imageName.text = text.get("invalid_image")
                 imageDetails.text = text.get("image_invalid_detail").format(
                     text.get(
@@ -477,10 +510,6 @@ class MainActivity : Activity() {
                 val image = inspection.image
                 systemImageBytes = image.systemImageSizeBytes
                 imageName.text = image.displayName
-                imageDetails.text = when (image.container) {
-                    GsiImage.Container.DSU_ARCHIVE -> text.get("zip_dsu_detected")
-                    else -> text.get("preparing_image")
-                }
                 // Prefill recommended size if known now
                 SizeConfiguration.recommendedSystemSize(systemImageBytes ?: 0L)?.let { recommended ->
                     updatingFields = true
@@ -488,12 +517,28 @@ class MainActivity : Activity() {
                     updatingFields = false
                 }
                 updateSizes()
-                startPreparation(image)
+                if (image.container == GsiImage.Container.DSU_ARCHIVE) {
+                    imageDetails.text = text.get("zip_dsu_detected")
+                    AlertDialog.Builder(this)
+                        .setTitle(text.get("zip_mode_title"))
+                        .setMessage(text.get("zip_mode_message"))
+                        .setPositiveButton(text.get("zip_mode_extract")) { _, _ ->
+                            startPreparation(image, forceExtractZip = true)
+                        }
+                        .setNegativeButton(text.get("zip_mode_direct")) { _, _ ->
+                            startPreparation(image, forceExtractZip = false)
+                        }
+                        .setNeutralButton(text.get("cancel"), null)
+                        .show()
+                } else {
+                    imageDetails.text = text.get("preparing_image")
+                    startPreparation(image, forceExtractZip = false)
+                }
             }
         }
     }
 
-    private fun startPreparation(image: GsiImage) {
+    private fun startPreparation(image: GsiImage, forceExtractZip: Boolean = false) {
         cancelPreparation()
         preparationRow.visibility = View.VISIBLE
         preparationBar.isIndeterminate = true
@@ -504,8 +549,14 @@ class MainActivity : Activity() {
 
         val directory = getExternalFilesDir("dsu") ?: filesDir.resolve("dsu")
         if (!directory.exists()) directory.mkdirs()
-        val destination = File(directory, "system.raw.gz")
-        val extractZip = image.container == GsiImage.Container.DSU_ARCHIVE || image.container == GsiImage.Container.ZIP_IMAGE
+        val isDirectZip = image.container == GsiImage.Container.DSU_ARCHIVE && !forceExtractZip
+        directZipMode = isDirectZip
+        val destination = if (isDirectZip) File(directory, "dsu_package.zip") else File(directory, "system.raw.gz")
+        val extractZip = when {
+            image.container == GsiImage.Container.DSU_ARCHIVE -> forceExtractZip
+            image.container == GsiImage.Container.ZIP_IMAGE -> true
+            else -> false
+        }
         val preparer = ImagePreparer(contentResolver)
 
         val job = uiScope.launch {
@@ -528,7 +579,9 @@ class MainActivity : Activity() {
                     }
                 }
                 preparationRow.visibility = View.GONE
-                imageDetails.text = text.get("image_ready").format(image.partitions.joinToString())
+                val baseReady = text.get("image_ready").format(image.partitions.joinToString())
+                imageDetails.text = if (result.wasSparse) "$baseReady
+${text.get("sparse_converted")}" else baseReady
                 progressStatus.text = text.get("preparation_done")
             } catch (_: kotlinx.coroutines.CancellationException) {
                 preparedImage = null
@@ -544,6 +597,7 @@ class MainActivity : Activity() {
                 collector.cancel()
                 chooseButton.isEnabled = true
                 updateSizes()
+                refreshCacheStatus()
             }
         }
         preparationJob = job
@@ -584,15 +638,25 @@ class MainActivity : Activity() {
     private fun updateSizes() {
         if (!::sizeStatus.isInitialized || updatingFields) return
         val imageSize = systemImageBytes
-        val minimum = imageSize?.let { SizeConfiguration.minimumSystemSize(it) }
+        val minimum = when {
+            imageSize != null -> SizeConfiguration.minimumSystemSize(imageSize)
+            directZipMode && preparedImage != null -> SizeConfiguration.bytesFromGb(systemSizeInput.text.toString()) // trust manual entry
+            else -> null
+        }
         val recommended = imageSize?.let { SizeConfiguration.recommendedSystemSize(it) }
-        if (minimum != null && recommended != null) {
-            sizeHelp.text = text.get("minimum_system").format(
-                SizeConfiguration.gbFromBytes(minimum),
-                SizeConfiguration.gbFromBytes(recommended),
-            )
-        } else {
-            sizeHelp.text = text.get("size_waiting")
+        when {
+            minimum != null && recommended != null -> {
+                sizeHelp.text = text.get("minimum_system").format(
+                    SizeConfiguration.gbFromBytes(minimum),
+                    SizeConfiguration.gbFromBytes(recommended),
+                )
+            }
+            directZipMode && preparedImage != null -> {
+                sizeHelp.text = text.get("size_waiting")
+            }
+            else -> {
+                sizeHelp.text = text.get("size_waiting")
+            }
         }
 
         val available = availableSpaceBytes()
@@ -975,6 +1039,31 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun refreshCacheStatus() {
+        if (!::cacheStatus.isInitialized) return
+        val used = CacheStorageManager.usedBytes(this)
+        cacheStatus.text = text.get("cache_used").format(CacheStorageManager.formatSize(used))
+    }
+
+    private fun confirmClearCache() {
+        AlertDialog.Builder(this)
+            .setTitle(text.get("clear_cache"))
+            .setMessage(text.get("clear_cache_confirm"))
+            .setNegativeButton(text.get("cancel"), null)
+            .setPositiveButton(text.get("continue")) { _, _ ->
+                CacheStorageManager.clear(this)
+                // reset prepared image if it was in cache
+                preparedImage = null
+                directZipMode = false
+                imageName.text = text.get("no_image")
+                imageDetails.text = text.get("choose_hint")
+                progressStatus.text = text.get("cache_cleared")
+                updateSizes()
+                refreshCacheStatus()
+            }
+            .show()
+    }
+
     private fun showSettings() {
         val languages = arrayOf(
             text.get("language_auto"),
@@ -1147,6 +1236,7 @@ class MainActivity : Activity() {
         if (::diagStatus.isInitialized) {
             refreshShizukuState()
             refreshDiagnostics()
+            refreshCacheStatus()
         }
     }
 

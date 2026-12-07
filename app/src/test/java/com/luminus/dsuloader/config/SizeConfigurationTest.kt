@@ -26,6 +26,14 @@ class SizeConfigurationTest {
     }
 
     @Test
+    fun calculatesUserdataPresetsInBytes() {
+        assertEquals(2L * SizeConfiguration.BYTES_PER_GB, SizeConfiguration.bytesFromGb("2"))
+        assertEquals(4L * SizeConfiguration.BYTES_PER_GB, SizeConfiguration.bytesFromGb("4"))
+        assertEquals(8L * SizeConfiguration.BYTES_PER_GB, SizeConfiguration.bytesFromGb("8"))
+        assertEquals(16L * SizeConfiguration.BYTES_PER_GB, SizeConfiguration.bytesFromGb("16"))
+    }
+
+    @Test
     fun validatesImageMinimumAndAvailableSpace() {
         val tooSmall = SizeConfiguration.validate(99L, 10L, 100L, 1_000L)
         assertEquals(

@@ -10,9 +10,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import org.tukaani.xz.XZInputStream
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.SequenceInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import java.util.zip.ZipInputStream
@@ -27,6 +29,12 @@ data class PreparationProgress(
 ) {
     enum class Phase { IDLE, PREPARING, DONE, ERROR, CANCELLED }
 }
+
+data class PreparedImage(
+    val file: File,
+    val rawSizeBytes: Long,
+    val wasSparse: Boolean = false,
+)
 
 class ImagePreparer(private val resolver: ContentResolver) {
     private val _progress = MutableStateFlow(PreparationProgress())
@@ -61,137 +69,206 @@ class ImagePreparer(private val resolver: ContentResolver) {
             emit(PreparationProgress.Phase.PREPARING, 0L, image.systemImageSizeBytes)
             destination.parentFile?.let { if (!it.exists()) it.mkdirs() }
 
+            var wasSparse = false
             val rawSize: Long = when {
                 image.container == GsiImage.Container.DSU_ARCHIVE && !extractZipEntry -> {
                     // Copy DSU package as-is.
-                    copyStream(openSource(image), destination, sourceLength(image), startedAt) { bytes, total ->
+                    copyStream(openSource(image), destination, sourceLength(image)) { bytes, total ->
                         emit(PreparationProgress.Phase.PREPARING, bytes, total)
                     }
                 }
                 image.container == GsiImage.Container.DSU_ARCHIVE && extractZipEntry -> {
-                    extractZipSystemImage(image, destination, startedAt) { bytes, total ->
+                    val r = extractZipSystemImageToGzip(image, destination) { bytes, total ->
                         emit(PreparationProgress.Phase.PREPARING, bytes, total)
                     }
+                    wasSparse = r.second
+                    r.first
                 }
                 image.container == GsiImage.Container.ZIP_IMAGE -> {
-                    extractZipSystemImage(image, destination, startedAt) { bytes, total ->
+                    val r = extractZipSystemImageToGzip(image, destination) { bytes, total ->
                         emit(PreparationProgress.Phase.PREPARING, bytes, total)
                     }
+                    wasSparse = r.second
+                    r.first
                 }
                 image.container == GsiImage.Container.GZIP_IMAGE -> {
-                    // Already gzipped for DSU; copy through while counting compressed bytes.
-                    copyStream(openSource(image), destination, sourceLength(image), startedAt) { bytes, total ->
-                        emit(PreparationProgress.Phase.PREPARING, bytes, total)
-                    }
-                    image.systemImageSizeBytes ?: -1L
-                }
-                image.container == GsiImage.Container.XZ_IMAGE -> {
-                    streamDecompressToGzip(
-                        openSource = { XZInputStream(openSource(image).buffered()) },
+                    // Decompress to inspect for sparse, then gzip back.
+                    val r = streamDecompressedToGzip(
+                        openDecompressed = { GZIPInputStream(openSource(image).buffered()) },
                         destination = destination,
-                        totalBytes = image.systemImageSizeBytes,
+                        knownTotal = image.systemImageSizeBytes,
                         onProgress = { bytes, total -> emit(PreparationProgress.Phase.PREPARING, bytes, total) },
                     )
+                    wasSparse = r.second
+                    r.first
+                }
+                image.container == GsiImage.Container.XZ_IMAGE -> {
+                    val r = streamDecompressedToGzip(
+                        openDecompressed = { XZInputStream(openSource(image).buffered()) },
+                        destination = destination,
+                        knownTotal = image.systemImageSizeBytes,
+                        onProgress = { bytes, total -> emit(PreparationProgress.Phase.PREPARING, bytes, total) },
+                    )
+                    wasSparse = r.second
+                    r.first
                 }
                 image.container == GsiImage.Container.RAW_IMAGE -> {
-                    streamRawToGzip(image, destination) { bytes, total ->
+                    val r = streamRawLikeToGzip(openSource(image).buffered(), destination, image.systemImageSizeBytes ?: sourceLength(image)) { bytes, total ->
                         emit(PreparationProgress.Phase.PREPARING, bytes, total)
                     }
+                    wasSparse = r.second
+                    r.first
                 }
                 else -> error("Unsupported image container: ${image.container}")
             }
 
             val finalRawSize = if (rawSize > 0L) rawSize else (image.systemImageSizeBytes ?: 0L)
-            val done = PreparationProgress(
+            _progress.value = PreparationProgress(
                 phase = PreparationProgress.Phase.DONE,
                 bytesProcessed = finalRawSize,
                 totalBytes = finalRawSize,
                 percent = 100,
                 bytesPerSecond = null,
             )
-            _progress.value = done
-            PreparedImage(destination, finalRawSize)
+            PreparedImage(destination, finalRawSize, wasSparse)
         } catch (ce: CancellationException) {
             runCatching { if (destination.exists()) destination.delete() }
             _progress.value = PreparationProgress(phase = PreparationProgress.Phase.CANCELLED, message = ce.message)
             throw ce
         } catch (t: Throwable) {
             runCatching { if (destination.exists()) destination.delete() }
+            if (!currentCoroutineContext().isActive) {
+                val cancel = CancellationException("Cancelled")
+                _progress.value = PreparationProgress(phase = PreparationProgress.Phase.CANCELLED, message = cancel.message)
+                throw cancel
+            }
             _progress.value = PreparationProgress(phase = PreparationProgress.Phase.ERROR, message = t.message)
             throw t
         }
     }
 
-    private suspend fun streamRawToGzip(
-        image: GsiImage,
+    private suspend fun streamDecompressedToGzip(
+        openDecompressed: () -> InputStream,
         destination: File,
-        onProgress: suspend (Long, Long?) -> Unit,
-    ): Long {
-        val total = image.systemImageSizeBytes ?: sourceLength(image)
-        var rawSize = 0L
-        openSource(image).buffered().use { input ->
+        knownTotal: Long?,
+        onProgress: (Long, Long?) -> Unit,
+    ): Pair<Long, Boolean> {
+        openDecompressed().use { input ->
+            return streamRawLikeToGzip(input, destination, knownTotal, onProgress)
+        }
+    }
+
+    /**
+     * Reads a raw (or sparse) image stream, converts sparse->raw if needed, and writes gzipped output.
+     * Returns (rawBytesWritten, wasSparse).
+     */
+    private suspend fun streamRawLikeToGzip(
+        input: InputStream,
+        destination: File,
+        knownTotal: Long?,
+        onProgress: (Long, Long?) -> Unit,
+    ): Pair<Long, Boolean> {
+        val prefix = ByteArray(SparseImage.HEADER_SIZE)
+        val prefixRead = readUpTo(input, prefix)
+        val combined: InputStream = SequenceInputStream(ByteArrayInputStream(prefix, 0, prefixRead), input)
+
+        val isSparse = prefixRead >= 4 && SparseImage.isSparseMagic(prefix.copyOfRange(0, 4))
+        if (isSparse) {
+            if (prefixRead < SparseImage.HEADER_SIZE) {
+                // Read remaining header bytes if needed
+                val full = prefix.copyOf(SparseImage.HEADER_SIZE)
+                var off = prefixRead
+                while (off < full.size) {
+                    val n = input.read(full, off, full.size - off)
+                    if (n < 0) break
+                    off += n
+                }
+                if (off < SparseImage.HEADER_SIZE) error("Truncated sparse header")
+                // rebuild combined with full header
+                val combinedFull: InputStream = SequenceInputStream(ByteArrayInputStream(full, 0, off), input)
+                val header = SparseImage.parseHeader(full)
+                val totalRaw = header.rawSizeBytes
+                val ctx = currentCoroutineContext()
+                var rawSize = 0L
+                FileOutputStream(destination).buffered().use { output ->
+                    GZIPOutputStream(output).use { gzip ->
+                        var lastReport = 0L
+                        rawSize = SparseImage.unsparse(
+                            input = combinedFull,
+                            output = gzip,
+                            onProgress = { bytes, total ->
+                                if (bytes - lastReport >= REPORT_EVERY_BYTES) {
+                                    onProgress(bytes, total)
+                                    lastReport = bytes
+                                }
+                            },
+                            shouldCancel = { !ctx.isActive },
+                        )
+                    }
+                }
+                onProgress(rawSize, totalRaw)
+                return rawSize to true
+            }
+            val header = SparseImage.parseHeader(prefix.copyOf(SparseImage.HEADER_SIZE))
+            val totalRaw = header.rawSizeBytes
+            val ctx = currentCoroutineContext()
+            var rawSize = 0L
             FileOutputStream(destination).buffered().use { output ->
                 GZIPOutputStream(output).use { gzip ->
-                    val buffer = ByteArray(BUFFER_SIZE)
                     var lastReport = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        rawSize += count.toLong()
-                        gzip.write(buffer, 0, count)
-                        if (rawSize - lastReport >= REPORT_EVERY_BYTES) {
-                            onProgress(rawSize, total)
-                            lastReport = rawSize
-                        }
+                    rawSize = SparseImage.unsparse(
+                        input = combined,
+                        output = gzip,
+                        onProgress = { bytes, total ->
+                            if (bytes - lastReport >= REPORT_EVERY_BYTES) {
+                                onProgress(bytes, total)
+                                lastReport = bytes
+                            }
+                        },
+                        shouldCancel = { !ctx.isActive },
+                    )
+                }
+            }
+            onProgress(rawSize, totalRaw)
+            return rawSize to true
+        }
+
+        // Non-sparse: stream through to gzip
+        var rawSize = 0L
+        val total = knownTotal
+        FileOutputStream(destination).buffered().use { output ->
+            GZIPOutputStream(output).use { gzip ->
+                val buffer = ByteArray(BUFFER_SIZE)
+                var lastReport = 0L
+                // write prefix first
+                if (prefixRead > 0) {
+                    gzip.write(prefix, 0, prefixRead)
+                    rawSize += prefixRead.toLong()
+                }
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val count = combined.read(buffer)
+                    if (count < 0) break
+                    rawSize += count.toLong()
+                    gzip.write(buffer, 0, count)
+                    if (rawSize - lastReport >= REPORT_EVERY_BYTES) {
+                        onProgress(rawSize, total)
+                        lastReport = rawSize
                     }
                 }
             }
         }
         onProgress(rawSize, total ?: rawSize)
-        return rawSize
+        return rawSize to false
     }
 
-    private suspend fun streamDecompressToGzip(
-        openSource: () -> InputStream,
-        destination: File,
-        totalBytes: Long?,
-        onProgress: suspend (Long, Long?) -> Unit,
-    ): Long {
-        var rawSize = 0L
-        openSource().use { input ->
-            FileOutputStream(destination).buffered().use { output ->
-                GZIPOutputStream(output).use { gzip ->
-                    val buffer = ByteArray(BUFFER_SIZE)
-                    var lastReport = 0L
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        rawSize += count.toLong()
-                        gzip.write(buffer, 0, count)
-                        if (rawSize - lastReport >= REPORT_EVERY_BYTES) {
-                            onProgress(rawSize, totalBytes)
-                            lastReport = rawSize
-                        }
-                    }
-                }
-            }
-        }
-        onProgress(rawSize, totalBytes ?: rawSize)
-        return rawSize
-    }
-
-    private suspend fun extractZipSystemImage(
+    private suspend fun extractZipSystemImageToGzip(
         image: GsiImage,
         destination: File,
-        startedAt: Long,
-        onProgress: suspend (Long, Long?) -> Unit,
-    ): Long {
+        onProgress: (Long, Long?) -> Unit,
+    ): Pair<Long, Boolean> {
         val targetName = image.zipSystemEntryName ?: "system.img"
         val total = image.systemImageSizeBytes
-        var rawSize = 0L
-        var found = false
         val stream = resolver.openInputStream(image.source) ?: error("Unable to open image")
         ZipInputStream(stream.buffered()).use { zip ->
             while (true) {
@@ -201,42 +278,23 @@ class ImagePreparer(private val resolver: ContentResolver) {
                     error("Unsafe ZIP entry")
                 }
                 if (!entry.isDirectory && name == targetName) {
-                    found = true
                     val entryTotal = entry.size.takeIf { it > 0 } ?: total
-                    FileOutputStream(destination).buffered().use { output ->
-                        GZIPOutputStream(output).use { gzip ->
-                            val buffer = ByteArray(BUFFER_SIZE)
-                            var lastReport = 0L
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val count = zip.read(buffer)
-                                if (count < 0) break
-                                rawSize += count.toLong()
-                                gzip.write(buffer, 0, count)
-                                if (rawSize - lastReport >= REPORT_EVERY_BYTES) {
-                                    onProgress(rawSize, entryTotal)
-                                    lastReport = rawSize
-                                }
-                            }
-                        }
-                    }
-                    onProgress(rawSize, entryTotal ?: rawSize)
+                    // Don't close zip here; pass zip as the input (it will be positioned at entry data)
+                    val result = streamRawLikeToGzip(zip, destination, entryTotal, onProgress)
                     zip.closeEntry()
-                    break
+                    return result
                 }
                 zip.closeEntry()
             }
         }
-        if (!found) error("System image entry not found in ZIP")
-        return rawSize
+        error("System image entry not found in ZIP")
     }
 
     private suspend fun copyStream(
         input: InputStream,
         destination: File,
         total: Long?,
-        startedAt: Long,
-        onProgress: suspend (Long, Long?) -> Unit,
+        onProgress: (Long, Long?) -> Unit,
     ): Long {
         var copied = 0L
         input.buffered().use { source ->
@@ -260,6 +318,16 @@ class ImagePreparer(private val resolver: ContentResolver) {
         return copied
     }
 
+    private fun readUpTo(input: InputStream, buffer: ByteArray): Int {
+        var offset = 0
+        while (offset < buffer.size) {
+            val n = input.read(buffer, offset, buffer.size - offset)
+            if (n < 0) break
+            offset += n
+        }
+        return offset
+    }
+
     private fun openSource(image: GsiImage): InputStream =
         resolver.openInputStream(image.source) ?: error("Unable to open image")
 
@@ -275,4 +343,25 @@ class ImagePreparer(private val resolver: ContentResolver) {
     }
 }
 
-data class PreparedImage(val file: File, val rawSizeBytes: Long)
+/** Simple passthrough OutputStream that counts bytes. */
+private class CountingOutputStream(
+    private val delegate: OutputStream,
+    private val onCount: (Long) -> Unit,
+) : OutputStream() {
+    var count: Long = 0L
+        private set
+
+    override fun write(b: Int) {
+        delegate.write(b)
+        count++
+    }
+
+    override fun write(b: ByteArray, off: Int, len: Int) {
+        delegate.write(b, off, len)
+        count += len
+        onCount(count)
+    }
+
+    override fun flush() = delegate.flush()
+    override fun close() = delegate.close()
+}
