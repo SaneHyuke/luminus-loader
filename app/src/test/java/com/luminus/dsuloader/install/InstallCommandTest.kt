@@ -24,7 +24,7 @@ class InstallCommandTest {
         val shizuku = InstallCommand.shizuku("/storage/emulated/0/system.raw.gz", 123L, 456L)
         assertEquals("sh", shizuku[0])
         assertEquals("-c", shizuku[1])
-        assertTrue(shizuku[2].contains("com.android.dynsystem/.VerificationActivity"))
+        assertTrue(shizuku[2].contains("com.android.dynsystem/com.android.dynsystem.VerificationActivity"))
         assertTrue(shizuku[2].contains("--el KEY_USERDATA_SIZE 456"))
     }
 
