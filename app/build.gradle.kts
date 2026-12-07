@@ -10,8 +10,8 @@ android {
         applicationId = "com.luminus.dsuloader"
         minSdk = 29
         targetSdk = 33
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "2.3.0"
     }
 
     compileOptions {

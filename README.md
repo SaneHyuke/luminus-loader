@@ -1,4 +1,4 @@
-# LUMINUS DSU Loader 2.0
+# LUMINUS DSU Loader 2.3.0
 
 **Desenvolvedor:** Sane Hyuke
 
@@ -28,4 +28,4 @@ Requer JDK 17 ou superior e Android SDK Platform 37 / Build Tools 37.0.0.
 
 ## GitHub Actions
 
-O workflow de CI gera e publica o APK debug como artefato `luminus-dsu-loader-2.0-debug`. **Build and publish release** usa `2.0` como versão padrão, cria a tag correspondente e publica o APK como artefato e anexo do GitHub Release. O `versionName` do APK permanece `2.0`.
+O workflow de CI gera e publica o APK debug como artefato `luminus-dsu-loader-2.3.0-debug`. **Build and publish release** usa `2.3.0` como versão padrão, cria a tag correspondente e publica o APK como artefato e anexo do GitHub Release. O `versionName` do APK permanece `2.3.0`.

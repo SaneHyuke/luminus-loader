@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -73,8 +74,8 @@ class MainActivity : Activity() {
             .getString(KEY_LANGUAGE, AppLanguage.AUTO.preferenceValue)
         text = AppText(LanguageResolver.resolve(languagePreference))
         palette = Palette()
-        window.statusBarColor = palette.background
-        window.navigationBarColor = palette.background
+        window.statusBarColor = palette.surface
+        window.navigationBarColor = palette.surface
         window.decorView.systemUiVisibility =
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         buildScreen()
@@ -83,73 +84,91 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
-        val scroll = ScrollView(this).apply { setBackgroundColor(palette.background) }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(palette.surface)
+            isFillViewport = true
+        }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(24), dp(22), dp(30))
+            setPadding(dp(20), dp(20), dp(20), dp(32))
         }
         scroll.addView(page)
 
+        // Top brand row (M3 top area)
         val brandRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), dp(4), dp(8))
         }
-        brandRow.addView(LogoView(this), LinearLayout.LayoutParams(dp(54), dp(54)))
+        brandRow.addView(LogoView(this), LinearLayout.LayoutParams(dp(60), dp(60)))
         val brandCopy = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), 0, 0, 0)
         }
-        brandCopy.addView(label("LUMINUS", 19f, palette.ink, true))
-        brandCopy.addView(label("DSU LOADER", 12f, palette.muted, true).apply { letterSpacing = .16f })
-        brandRow.addView(brandCopy)
-        val settingsButton = button(text.get("settings"), palette.accentSoft, palette.accent) {
-            showSettings()
-        }
-        brandRow.addView(settingsButton, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        brandCopy.addView(label("LUMINUS", 20f, palette.onSurface, true))
+        brandCopy.addView(label("DSU LOADER", 11f, palette.onSurfaceVariant, true).apply {
+            letterSpacing = .18f
         })
+        brandRow.addView(brandCopy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val settingsButton = tonalButton(text.get("settings")) { showSettings() }
+        brandRow.addView(settingsButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(40),
+        ).apply { gravity = Gravity.CENTER_VERTICAL })
         page.addView(brandRow)
 
-        page.addView(label(text.get("tagline"), 32f, palette.ink, true).apply {
-            setPadding(0, dp(30), 0, dp(10))
+        // Hero headline
+        page.addView(label(text.get("tagline"), 34f, palette.onSurface, true).apply {
+            setPadding(dp(4), dp(28), dp(4), dp(10))
+            setLineSpacing(dp(2).toFloat(), 1f)
         })
-        page.addView(label(text.get("intro"), 15f, palette.muted).apply {
-            setPadding(0, 0, 0, dp(20))
+        page.addView(label(text.get("intro"), 15f, palette.onSurfaceVariant).apply {
+            setPadding(dp(4), 0, dp(4), dp(24))
+            setLineSpacing(dp(3).toFloat(), 1f)
         })
 
+        // Selected image card
         val statusCard = card()
         statusCard.addView(sectionLabel(text.get("selected_image")))
-        imageName = label(text.get("no_image"), 18f, palette.ink, true).apply {
-            setPadding(0, dp(12), 0, dp(6))
+        imageName = label(text.get("no_image"), 20f, palette.onSurface, true).apply {
+            setPadding(0, dp(14), 0, dp(6))
         }
         statusCard.addView(imageName)
-        imageDetails = label(text.get("choose_hint"), 13f, palette.muted)
+        imageDetails = label(text.get("choose_hint"), 13f, palette.onSurfaceVariant).apply {
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
         statusCard.addView(imageDetails)
         page.addView(statusCard)
 
-        chooseButton = button(text.get("choose_image"), palette.accent, Color.WHITE) { selectImage() }
+        chooseButton = primaryButton(text.get("choose_image")) { selectImage() }
         page.addView(chooseButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(56),
         ).apply {
             topMargin = dp(14)
-            bottomMargin = dp(18)
+            bottomMargin = dp(20)
         })
 
+        // Sizes card
         val sizeCard = card()
         sizeCard.addView(sectionLabel(text.get("sizes_title")))
         systemSizeInput = sizeInput(text.get("system_size"))
         userdataSizeInput = sizeInput(text.get("userdata_size")).apply { setText("8") }
+        sizeCard.addView(space(dp(14)))
         sizeCard.addView(systemSizeInput)
         sizeCard.addView(userdataSizeInput, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(52),
-        ).apply { topMargin = dp(10) })
-        sizeHelp = label(text.get("size_waiting"), 12f, palette.muted).apply {
-            setPadding(0, dp(10), 0, 0)
+            dp(56),
+        ).apply { topMargin = dp(12) })
+        sizeHelp = label(text.get("size_waiting"), 12f, palette.onSurfaceVariant).apply {
+            setPadding(dp(2), dp(14), dp(2), 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
         sizeCard.addView(sizeHelp)
-        sizeStatus = label("", 12f, palette.muted).apply { setPadding(0, dp(6), 0, 0) }
+        sizeStatus = label("", 12f, palette.onSurfaceVariant).apply {
+            setPadding(dp(2), dp(6), dp(2), 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
         sizeCard.addView(sizeStatus)
         page.addView(sizeCard)
         val sizeWatcher = object : TextWatcher {
@@ -160,24 +179,15 @@ class MainActivity : Activity() {
         systemSizeInput.addTextChangedListener(sizeWatcher)
         userdataSizeInput.addTextChangedListener(sizeWatcher)
 
-        val modeCard = card().apply { setPadding(dp(18), dp(16), dp(18), dp(16)) }
+        // Install mode card
+        val modeCard = card()
         modeCard.addView(sectionLabel(text.get("install_mode")))
         modeGroup = RadioGroup(this).apply {
             orientation = RadioGroup.VERTICAL
-            setPadding(0, dp(6), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
-        val adbRadio = RadioButton(this).apply {
-            id = MODE_ADB_ID
-            text = text.get("mode_adb")
-            textSize = 14f
-            setTextColor(palette.ink)
-        }
-        val rootRadio = RadioButton(this).apply {
-            id = MODE_ROOT_ID
-            text = text.get("mode_root")
-            textSize = 14f
-            setTextColor(palette.ink)
-        }
+        val adbRadio = radioButton(MODE_ADB_ID, text.get("mode_adb"))
+        val rootRadio = radioButton(MODE_ROOT_ID, text.get("mode_root"))
         modeGroup.addView(adbRadio)
         modeGroup.addView(rootRadio)
         modeGroup.check(MODE_ADB_ID)
@@ -186,78 +196,83 @@ class MainActivity : Activity() {
             updateInstallMode()
         }
         modeCard.addView(modeGroup)
-        rootStatus = label(text.get("root_status_checking"), 12f, palette.muted).apply {
-            setPadding(0, dp(4), 0, dp(4))
+        rootStatus = label(text.get("root_status_checking"), 12f, palette.onSurfaceVariant).apply {
+            setPadding(dp(2), dp(8), dp(2), dp(4))
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
         modeCard.addView(rootStatus)
-        rootPermissionButton = button(text.get("request_root"), palette.accentSoft, palette.accent) {
-            requestRootPermission()
-        }
+        rootPermissionButton = tonalButton(text.get("request_root")) { requestRootPermission() }
         modeCard.addView(rootPermissionButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(46),
-        ).apply { topMargin = dp(6) })
-        modeCard.addView(label(text.get("adb_help"), 12f, palette.muted).apply {
-            setPadding(0, dp(12), 0, 0)
-        })
-        modeCard.addView(label(text.get("root_help"), 12f, palette.muted).apply {
-            setPadding(0, dp(6), 0, 0)
-        })
+            dp(48),
+        ).apply { topMargin = dp(8) })
+        modeCard.addView(infoLine(text.get("adb_help")).apply { setPadding(0, dp(14), 0, 0) })
+        modeCard.addView(infoLine(text.get("root_help")).apply { setPadding(0, dp(8), 0, 0) })
         page.addView(modeCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
 
+        // Steps card
         val stepsCard = card()
         stepsCard.addView(sectionLabel(text.get("steps")))
-        stepsCard.addView(stepRow("01", text.get("step_validate"), text.get("step_validate_detail")))
-        stepsCard.addView(stepRow("02", text.get("step_configure"), text.get("step_configure_detail")))
-        stepsCard.addView(stepRow("03", text.get("step_install"), text.get("step_install_detail")))
+        stepsCard.addView(stepRow("1", text.get("step_validate"), text.get("step_validate_detail")))
+        stepsCard.addView(stepRow("2", text.get("step_configure"), text.get("step_configure_detail")))
+        stepsCard.addView(stepRow("3", text.get("step_install"), text.get("step_install_detail")))
         page.addView(stepsCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
 
-        val warningCard = card().apply {
-            setBackgroundColor(palette.warningBackground)
-        }
-        warningCard.addView(label(text.get("about_warning"), 14f, palette.warningInk, true))
-        warningCard.addView(label(text.get("temporary_warning"), 12f, palette.warningInk).apply {
+        // Warning card (M3 warning container)
+        val warningCard = card(palette.warningContainer, palette.warningOutline)
+        warningCard.addView(label(text.get("about_warning"), 15f, palette.onWarningContainer, true))
+        warningCard.addView(infoLine(text.get("temporary_warning"), palette.onWarningContainer).apply {
+            setPadding(0, dp(10), 0, 0)
+        })
+        warningCard.addView(infoLine(text.get("backup_warning"), palette.onWarningContainer).apply {
             setPadding(0, dp(8), 0, 0)
         })
-        warningCard.addView(label(text.get("backup_warning"), 12f, palette.warningInk).apply {
-            setPadding(0, dp(6), 0, 0)
-        })
-        warningCard.addView(label(text.get("risk_warning"), 12f, palette.warningInk).apply {
-            setPadding(0, dp(6), 0, 0)
+        warningCard.addView(infoLine(text.get("risk_warning"), palette.onWarningContainer).apply {
+            setPadding(0, dp(8), 0, 0)
         })
         page.addView(warningCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(16) })
 
-        startButton = button(text.get("start_dsu"), palette.accent, Color.WHITE) { startDsu() }
+        // Primary action
+        startButton = primaryButton(text.get("start_dsu")) { startDsu() }
         page.addView(startButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(56),
         ).apply {
-            topMargin = dp(18)
-            bottomMargin = dp(8)
+            topMargin = dp(22)
+            bottomMargin = dp(10)
         })
-        progressStatus = label("", 13f, palette.muted)
+        progressStatus = label("", 13f, palette.onSurfaceVariant).apply {
+            setPadding(dp(4), 0, dp(4), 0)
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
         page.addView(progressStatus)
 
-        commandCard = card().apply { visibility = View.GONE }
+        // Command card
+        commandCard = card(palette.surfaceContainerHigh, palette.outlineVariant).apply { visibility = View.GONE }
         commandCard.addView(sectionLabel(text.get("command_title")))
-        commandText = label("", 12f, palette.ink).apply {
+        commandText = label("", 12f, palette.onSurface).apply {
             typeface = Typeface.MONOSPACE
             setTextIsSelectable(true)
-            setPadding(0, dp(12), 0, dp(12))
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            background = rounded(palette.surfaceContainer, 16)
+            setLineSpacing(dp(2).toFloat(), 1f)
         }
-        commandCard.addView(commandText)
-        copyButton = button(text.get("copy_command"), palette.accentSoft, palette.accent) {
-            copyAdbCommand()
+        val commandWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(14), 0, dp(14))
+            addView(commandText)
         }
+        commandCard.addView(commandWrap)
+        copyButton = tonalButton(text.get("copy_command")) { copyAdbCommand() }
         commandCard.addView(copyButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(48),
@@ -267,14 +282,13 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ).apply { topMargin = dp(18) })
 
-        page.addView(label(text.get("made_by"), 12f, palette.muted).apply {
+        page.addView(label(text.get("made_by"), 12f, palette.onSurfaceVariant).apply {
             gravity = Gravity.CENTER
-            setPadding(0, dp(28), 0, 0)
+            setPadding(0, dp(28), 0, dp(4))
         })
         setContentView(scroll)
         updateInstallMode()
     }
-
     private fun selectImage() {
         commandCard.visibility = View.GONE
         chooseButton.isEnabled = false
@@ -421,7 +435,8 @@ class MainActivity : Activity() {
         when (validation) {
             is SizeConfiguration.Validation.Invalid -> {
                 sizeStatus.text = "${sizeStatus.text}\n${validation.problem.localizedMessage()}"
-                sizeStatus.setTextColor(palette.error)
+                val waitingForImage = systemImageBytes == null
+                sizeStatus.setTextColor(if (waitingForImage) palette.onSurfaceVariant else palette.error)
                 startButton.isEnabled = false
             }
             is SizeConfiguration.Validation.Valid -> {
@@ -461,7 +476,7 @@ class MainActivity : Activity() {
             rootDetected -> text.get("root_status_unverified")
             else -> text.get("root_status_missing")
         }
-        rootStatus.setTextColor(if (rootGranted) palette.success else palette.muted)
+        rootStatus.setTextColor(if (rootGranted) palette.success else palette.onSurfaceVariant)
         rootPermissionButton.isEnabled = rootDetected && !checkingRoot
         if (::commandCard.isInitialized) {
             commandCard.visibility = if (
@@ -644,22 +659,60 @@ class MainActivity : Activity() {
             .setNegativeButton(text.get("cancel"), null)
             .show()
     }
-
     private fun sizeInput(hint: String) = EditText(this).apply {
         this.hint = hint
-        textSize = 14f
-        setTextColor(palette.ink)
-        setHintTextColor(palette.muted)
+        textSize = 15f
+        setTextColor(palette.onSurface)
+        setHintTextColor(palette.onSurfaceVariant)
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        singleLine = true
-        setPadding(dp(12), 0, dp(12), 0)
-        background = rounded(Color.WHITE, 12).apply {
-            setStroke(dp(1), palette.border)
+        setSingleLine(true)
+        minHeight = dp(56)
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        background = rounded(palette.surfaceContainerLowest, 16).apply {
+            setStroke(dp(1), palette.outline)
         }
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(52),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
         )
+    }
+
+    private fun primaryButton(title: String, onClick: () -> Unit) = object : Button(this) {
+        override fun setEnabled(enabled: Boolean) {
+            super.setEnabled(enabled)
+            alpha = if (enabled) 1f else 0.45f
+        }
+    }.apply {
+        text = title
+        textSize = 15f
+        isAllCaps = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(palette.onPrimary)
+        background = rounded(palette.primary, 28)
+        stateListAnimator = null
+        elevation = 0f
+        setPadding(dp(20), dp(10), dp(20), dp(10))
+        setOnClickListener { onClick() }
+    }
+
+    private fun tonalButton(title: String, onClick: () -> Unit) = object : Button(this) {
+        override fun setEnabled(enabled: Boolean) {
+            super.setEnabled(enabled)
+            alpha = if (enabled) 1f else 0.45f
+        }
+    }.apply {
+        text = title
+        textSize = 14f
+        isAllCaps = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setTextColor(palette.onSecondaryContainer)
+        background = rounded(palette.secondaryContainer, 20)
+        stateListAnimator = null
+        elevation = 0f
+        minHeight = 0
+        minimumHeight = 0
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setOnClickListener { onClick() }
     }
 
     private fun button(
@@ -671,38 +724,75 @@ class MainActivity : Activity() {
         text = title
         textSize = 14f
         isAllCaps = false
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         setTextColor(textColor)
-        background = rounded(backgroundColor, 14)
-        setPadding(dp(12), dp(6), dp(12), dp(6))
+        background = rounded(backgroundColor, 20)
+        stateListAnimator = null
+        elevation = 0f
+        setPadding(dp(16), dp(10), dp(16), dp(10))
         setOnClickListener { onClick() }
     }
 
-    private fun card() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        background = rounded(palette.surface, 22)
-        setPadding(dp(18), dp(18), dp(18), dp(18))
+    private fun radioButton(id: Int, title: String) = RadioButton(this).apply {
+        this.id = id
+        text = title
+        textSize = 15f
+        setTextColor(palette.onSurface)
+        setPadding(dp(8), dp(10), dp(8), dp(10))
+        buttonTintList = ColorStateList(
+            arrayOf(
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf(-android.R.attr.state_checked),
+            ),
+            intArrayOf(palette.primary, palette.outline),
+        )
     }
 
-    private fun sectionLabel(value: String) = label(value, 10f, palette.muted, true).apply {
-        letterSpacing = .12f
+    private fun card(
+        backgroundColor: Int = palette.surfaceContainerLow,
+        strokeColor: Int = palette.outlineVariant,
+    ) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = rounded(backgroundColor, 28).apply {
+            setStroke(dp(1), strokeColor)
+        }
+        setPadding(dp(20), dp(20), dp(20), dp(20))
+    }
+
+    private fun sectionLabel(value: String) = label(value, 12f, palette.primary, true).apply {
+        letterSpacing = .10f
+    }
+
+    private fun infoLine(value: String, color: Int = palette.onSurfaceVariant) =
+        label(value, 12f, color).apply { setLineSpacing(dp(2).toFloat(), 1f) }
+
+    private fun space(height: Int) = View(this).apply {
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
     }
 
     private fun stepRow(number: String, title: String, detail: String) = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, dp(14), 0, 0)
-        addView(label(number, 12f, palette.accent, true).apply {
+        gravity = Gravity.TOP
+        setPadding(0, dp(16), 0, 0)
+        addView(TextView(this@MainActivity).apply {
+            text = number
+            textSize = 13f
+            setTextColor(palette.onPrimaryContainer)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             gravity = Gravity.CENTER
-            background = rounded(palette.accentSoft, 12)
-            setPadding(dp(9), dp(8), dp(9), dp(8))
+            background = rounded(palette.primaryContainer, 16)
+            layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
         })
         val copy = LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-            addView(label(title, 14f, palette.ink, true))
-            addView(label(detail, 12f, palette.muted).apply { setPadding(0, dp(3), 0, 0) })
+            setPadding(dp(14), dp(1), 0, 0)
+            addView(label(title, 15f, palette.onSurface, true))
+            addView(label(detail, 13f, palette.onSurfaceVariant).apply {
+                setPadding(0, dp(4), 0, 0)
+                setLineSpacing(dp(2).toFloat(), 1f)
+            })
         }
-        addView(copy)
+        addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
     }
 
     private fun label(value: String, size: Float, color: Int, bold: Boolean = false) =
@@ -710,7 +800,7 @@ class MainActivity : Activity() {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) setTypeface(typeface, Typeface.BOLD)
+            if (bold) typeface = Typeface.create(typeface, Typeface.BOLD)
         }
 
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
@@ -724,49 +814,110 @@ class MainActivity : Activity() {
         worker.shutdownNow()
         super.onDestroy()
     }
-
-    private inner class Palette {
-        val background = Color.rgb(246, 248, 252)
-        val surface = Color.WHITE
-        val ink = Color.rgb(21, 31, 49)
-        val muted = Color.rgb(107, 120, 140)
-        val accent = Color.rgb(50, 91, 232)
-        val accentSoft = Color.rgb(232, 238, 255)
-        val border = Color.rgb(218, 225, 238)
-        val error = Color.rgb(176, 44, 44)
-        val success = Color.rgb(28, 124, 80)
-        val warningInk = Color.rgb(115, 77, 12)
-        val warningBackground = Color.rgb(255, 247, 226)
-    }
-
     private inner class LogoView(context: Context) : View(context) {
         private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(canvas: android.graphics.Canvas) {
             super.onDraw(canvas)
             val w = width.toFloat()
             val h = height.toFloat()
-            val bounds = android.graphics.RectF(0f, 0f, w, h)
-            paint.color = palette.ink
-            canvas.drawRoundRect(bounds, dp(17).toFloat(), dp(17).toFloat(), paint)
-            paint.color = palette.accent
             val cx = w * .5f
-            val cy = h * .49f
-            val r = w * .29f
-            val path = android.graphics.Path().apply {
-                moveTo(cx, cy - r)
-                lineTo(cx + r * .83f, cy - r * .48f)
-                lineTo(cx + r * .83f, cy + r * .48f)
-                lineTo(cx, cy + r)
-                lineTo(cx - r * .83f, cy + r * .48f)
-                lineTo(cx - r * .83f, cy - r * .48f)
+            val cy = h * .5f
+            val radius = w * .5f
+
+            // Background container (tonal dark, Material U3 squircle feel)
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.color = Color.rgb(18, 26, 46)
+            canvas.drawRoundRect(android.graphics.RectF(0f, 0f, w, h), radius * .42f, radius * .42f, paint)
+
+            // Subtle inner surface
+            paint.color = Color.rgb(28, 40, 68)
+            val inset = w * .08f
+            canvas.drawRoundRect(android.graphics.RectF(inset, inset, w - inset, h - inset), radius * .34f, radius * .34f, paint)
+
+            // Outer glow hex
+            val r = w * .30f
+            fun hex(scale: Float): android.graphics.Path = android.graphics.Path().apply {
+                val rr = r * scale
+                moveTo(cx, cy - rr)
+                lineTo(cx + rr * .866f, cy - rr * .5f)
+                lineTo(cx + rr * .866f, cy + rr * .5f)
+                lineTo(cx, cy + rr)
+                lineTo(cx - rr * .866f, cy + rr * .5f)
+                lineTo(cx - rr * .866f, cy - rr * .5f)
                 close()
             }
-            canvas.drawPath(path, paint)
+            paint.color = Color.rgb(58, 88, 170)
+            paint.alpha = 90
+            canvas.drawPath(hex(1.08f), paint)
+
+            // Main hex
+            paint.alpha = 255
+            paint.color = Color.rgb(78, 114, 240)
+            canvas.drawPath(hex(1f), paint)
+
+            // Inner highlight hex
+            paint.color = Color.rgb(138, 167, 255)
+            paint.alpha = 70
+            canvas.drawPath(hex(0.72f), paint)
+            paint.alpha = 255
+
+            // Luminous core ring
+            paint.color = Color.rgb(220, 232, 255)
+            canvas.drawCircle(cx, cy, r * .46f, paint)
+
+            // Core
             paint.color = Color.WHITE
-            canvas.drawCircle(cx, cy, r * .31f, paint)
-            paint.color = Color.rgb(135, 226, 255)
-            canvas.drawCircle(cx + r * .62f, cy - r * .72f, r * .16f, paint)
+            canvas.drawCircle(cx, cy, r * .30f, paint)
+
+            // Sparkle (4-point star)
+            fun sparkle(sx: Float, sy: Float, size: Float, color: Int) {
+                paint.color = color
+                val p = android.graphics.Path().apply {
+                    moveTo(sx, sy - size)
+                    lineTo(sx + size * .28f, sy - size * .28f)
+                    lineTo(sx + size, sy)
+                    lineTo(sx + size * .28f, sy + size * .28f)
+                    lineTo(sx, sy + size)
+                    lineTo(sx - size * .28f, sy + size * .28f)
+                    lineTo(sx - size, sy)
+                    lineTo(sx - size * .28f, sy - size * .28f)
+                    close()
+                }
+                canvas.drawPath(p, paint)
+            }
+            sparkle(cx + r * .72f, cy - r * .78f, r * .24f, Color.rgb(127, 227, 255))
+            sparkle(cx - r * .70f, cy + r * .68f, r * .13f, Color.rgb(189, 239, 255))
         }
+    }
+
+    private inner class Palette {
+        // Material 3 expressive tonal palette (blue seed)
+        val surface = Color.rgb(247, 249, 255)
+        val surfaceContainerLowest = Color.rgb(255, 255, 255)
+        val surfaceContainerLow = Color.rgb(242, 245, 252)
+        val surfaceContainer = Color.rgb(236, 240, 249)
+        val surfaceContainerHigh = Color.rgb(230, 235, 246)
+
+        val primary = Color.rgb(74, 99, 214)
+        val onPrimary = Color.WHITE
+        val primaryContainer = Color.rgb(220, 228, 255)
+        val onPrimaryContainer = Color.rgb(16, 34, 88)
+
+        val secondaryContainer = Color.rgb(223, 229, 248)
+        val onSecondaryContainer = Color.rgb(35, 45, 72)
+
+        val onSurface = Color.rgb(25, 28, 36)
+        val onSurfaceVariant = Color.rgb(69, 75, 92)
+
+        val outline = Color.rgb(120, 128, 146)
+        val outlineVariant = Color.rgb(199, 206, 222)
+
+        val error = Color.rgb(186, 26, 26)
+        val success = Color.rgb(30, 122, 78)
+
+        val warningContainer = Color.rgb(255, 242, 219)
+        val onWarningContainer = Color.rgb(82, 55, 8)
+        val warningOutline = Color.rgb(236, 214, 170)
     }
 
     private companion object {
