@@ -343,26 +343,3 @@ class ImagePreparer(private val resolver: ContentResolver) {
         private const val REPORT_EVERY_BYTES = 1024 * 1024L
     }
 }
-
-/** Simple passthrough OutputStream that counts bytes. */
-private class CountingOutputStream(
-    private val delegate: OutputStream,
-    private val onCount: (Long) -> Unit,
-) : OutputStream() {
-    var count: Long = 0L
-        private set
-
-    override fun write(b: Int) {
-        delegate.write(b)
-        count++
-    }
-
-    override fun write(b: ByteArray, off: Int, len: Int) {
-        delegate.write(b, off, len)
-        count += len
-        onCount(count)
-    }
-
-    override fun flush() = delegate.flush()
-    override fun close() = delegate.close()
-}

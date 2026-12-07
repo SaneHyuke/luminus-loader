@@ -610,8 +610,7 @@ class MainActivity : Activity() {
                 }
                 preparationRow.visibility = View.GONE
                 val baseReady = text.get("image_ready").format(image.partitions.joinToString())
-                imageDetails.text = if (result.wasSparse) "$baseReady
-${text.get("sparse_converted")}" else baseReady
+                imageDetails.text = if (result.wasSparse) "$baseReady\n${text.get("sparse_converted")}" else baseReady
                 progressStatus.text = text.get("preparation_done")
                 inspectPreparedImage(result.file)
             } catch (_: kotlinx.coroutines.CancellationException) {
