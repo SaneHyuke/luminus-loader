@@ -1124,7 +1124,7 @@ class MainActivity : Activity() {
 
     private fun showDownloadUrlDialog() {
         val input = EditText(this).apply {
-            hint = text.get("download_url_hint")
+            hint = this@MainActivity.text.get("download_url_hint")
             setSingleLine(true)
             setTextColor(palette.onSurface)
             setHintTextColor(palette.onSurfaceVariant)
