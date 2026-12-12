@@ -10,8 +10,8 @@ android {
         applicationId = "com.luminus.dsuloader"
         minSdk = 29
         targetSdk = 33
-        versionCode = 7
-        versionName = "2.6.0"
+        versionCode = 8
+        versionName = "2.6.1"
     }
 
     signingConfigs {

@@ -1,8 +1,12 @@
-# LUMINUS DSU Loader 2.6.0
+# LUMINUS DSU Loader 2.6.1
 
 **Desenvolvedor:** Sane Hyuke
 
 O LUMINUS prepara imagens GSI `.img`, `.raw`, `.gz` (gzip), `.xz` e pacotes `.zip` (com `system.img`/`system.raw`) para iniciar o Dynamic System Update (DSU). O fluxo oferece download por URL, inspeção de metadados da GSI (build.prop), extração em streaming com progresso, detecção/conversão automática de **Android Sparse Image**, diagnóstico de compatibilidade do dispositivo, execução via **Shizuku (recomendado sem Root)**, **Root** ou **ADB (PC)**, interface em PT/EN/ES e avisos de backup/uso temporário.
+
+## Novidades (2.6.1)
+
+- **HTTP downloads**: `usesCleartextTraffic` habilitado para suportar mirrors `http://` de GSIs no Android 9+.
 
 ## Novidades (2.6.0)
 
@@ -49,6 +53,6 @@ KEYSTORE_PATH=... KEYSTORE_PASSWORD=... KEY_ALIAS=... KEY_PASSWORD=... ./gradlew
 
 ## GitHub Actions
 
-CI executa testes e publica APK debug `luminus-dsu-loader-2.6.0-debug`. Release workflow (padrão `2.6.0`) gera APK release assinado quando há secrets de keystore (fallback debug) e publica no GitHub Release.
+CI executa testes e publica APK debug `luminus-dsu-loader-2.6.1-debug`. Release workflow (padrão `2.6.1`) gera APK release assinado quando há secrets de keystore (fallback debug) e publica no GitHub Release.
 
 > APKs de CI/fallback podem ser debug-assinados; não são builds de distribuição Play Store.

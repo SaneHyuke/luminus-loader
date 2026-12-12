@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versão sem prefixo v (padrão: 2.6.0)'
+        description: 'Versão sem prefixo v (padrão: 2.6.1)'
         required: true
         type: string
-        default: '2.6.0'
+        default: '2.6.1'
 
 permissions:
   contents: write
