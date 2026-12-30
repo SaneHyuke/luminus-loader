@@ -27,8 +27,14 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.content.res.Configuration
 import com.luminus.dsuloader.compat.DeviceCompatibilityChecker
+import com.luminus.dsuloader.config.AppTheme
+import com.luminus.dsuloader.config.Preferences
 import com.luminus.dsuloader.config.SizeConfiguration
+import com.luminus.dsuloader.history.DownloadHistory
+import com.luminus.dsuloader.history.HistoryEntry
+import com.luminus.dsuloader.install.CleanupCommand
 import com.luminus.dsuloader.image.GsiImage
 import com.luminus.dsuloader.image.GsiImageInspector
 import com.luminus.dsuloader.image.ImageInspection
@@ -90,6 +96,7 @@ class MainActivity : Activity() {
     private lateinit var cacheStatus: TextView
     private lateinit var gsiInfoStatus: TextView
     private lateinit var gsiInfoCard: LinearLayout
+    private lateinit var cleanupCard: LinearLayout
     private lateinit var palette: Palette
 
     private var preparedImage: File? = null
@@ -105,6 +112,9 @@ class MainActivity : Activity() {
     private var installMode = InstallMode.SHIZUKU
     private var preparationJob: Job? = null
     private var directZipMode = false
+    private var isDarkTheme = false
+    private var themePreference = AppTheme.SYSTEM
+    private var dsuPartitions: List<String> = emptyList()
 
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuExecutor.PERMISSION_REQUEST_CODE) {
@@ -117,14 +127,14 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val languagePreference = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
-            .getString(KEY_LANGUAGE, AppLanguage.AUTO.preferenceValue)
+        val prefs = getSharedPreferences(Preferences.NAME, MODE_PRIVATE)
+        val languagePreference = prefs.getString(Preferences.KEY_LANGUAGE, AppLanguage.AUTO.preferenceValue)
         text = AppText(LanguageResolver.resolve(languagePreference))
+        applyTheme(prefs.getString(Preferences.KEY_THEME, AppTheme.SYSTEM.preferenceValue))
         palette = Palette()
         window.statusBarColor = palette.surface
         window.navigationBarColor = palette.surface
-        window.decorView.systemUiVisibility =
-            View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = lightSystemBarsFlag()
 
         try {
             rikka.shizuku.Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
@@ -135,7 +145,28 @@ class MainActivity : Activity() {
         detectRoot()
         refreshShizukuState()
         refreshDiagnostics()
+        checkActiveDsu()
     }
+
+    private fun applyTheme(preference: String?) {
+        themePreference = Preferences.resolveTheme(preference)
+        isDarkTheme = when (themePreference) {
+            AppTheme.DARK -> true
+            AppTheme.LIGHT -> false
+            AppTheme.SYSTEM -> resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        }
+        setTheme(if (isDarkTheme) R.style.AppTheme_Dark else R.style.AppTheme)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (themePreference == AppTheme.SYSTEM) recreate()
+    }
+
+    private fun lightSystemBarsFlag(): Int =
+        if (isDarkTheme) 0
+        else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
 
     private fun buildScreen() {
         val scroll = ScrollView(this).apply {
@@ -238,6 +269,12 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(16) })
 
+        val historyButton = tonalButton(text.get("history_title")) { showDownloadHistoryDialog() }
+        page.addView(historyButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(48),
+        ).apply { bottomMargin = dp(8) })
+
         chooseButton = primaryButton(text.get("choose_image")) { selectImage() }
         page.addView(chooseButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -253,6 +290,11 @@ class MainActivity : Activity() {
         ).apply { bottomMargin = dp(8) })
         val sourcesButton = tonalButton(text.get("sources_title")) { showGsiSourcesDialog() }
         page.addView(sourcesButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(48),
+        ).apply { bottomMargin = dp(20) })
+        val pasteButton = tonalButton(text.get("paste_url")) { pasteDownloadUrl() }
+        page.addView(pasteButton, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             dp(48),
         ).apply { bottomMargin = dp(20) })
@@ -442,6 +484,22 @@ class MainActivity : Activity() {
             ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
         ))
         page.addView(cacheCard, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(16) })
+
+        // DSU cleanup card (remove active DSU installation)
+        cleanupCard = card(palette.warningContainer, palette.warningOutline).apply { visibility = View.GONE }
+        cleanupCard.addView(sectionLabel(text.get("cleanup_title")))
+        val cleanupStatus = label("", 13f, palette.onWarningContainer).apply {
+            setPadding(0, dp(12), 0, dp(12))
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        cleanupCard.addView(cleanupStatus)
+        val cleanupButton = tonalButton(text.get("cleanup_button")) { confirmCleanupDsu() }
+        cleanupCard.addView(cleanupButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(48)
+        ))
+        page.addView(cleanupCard, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { topMargin = dp(16) })
 
@@ -1150,6 +1208,7 @@ class MainActivity : Activity() {
     }
 
     private fun startDownload(url: String) {
+        recordDownloadHistory(url)
         cancelPreparation()
         commandCard.visibility = View.GONE
         postInstallCard.visibility = View.GONE
@@ -1249,33 +1308,222 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun recordDownloadHistory(url: String) {
+        val prefs = getSharedPreferences(Preferences.NAME, MODE_PRIVATE)
+        val existing = DownloadHistory.decode(prefs.getString(Preferences.KEY_DOWNLOAD_HISTORY, null))
+        val entry = HistoryEntry(
+            url = url,
+            fileName = UrlImageDownloader.guessFileName(url),
+            timestampMillis = System.currentTimeMillis(),
+        )
+        val updated = DownloadHistory.record(existing, entry)
+        prefs.edit().putString(Preferences.KEY_DOWNLOAD_HISTORY, DownloadHistory.encode(updated)).apply()
+    }
+
+    private fun showDownloadHistoryDialog() {
+        val prefs = getSharedPreferences(Preferences.NAME, MODE_PRIVATE)
+        val entries = DownloadHistory.decode(prefs.getString(Preferences.KEY_DOWNLOAD_HISTORY, null))
+        if (entries.isEmpty()) {
+            Toast.makeText(this, text.get("history_empty"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = entries.map { "${it.fileName}\n${it.url}" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(text.get("history_title"))
+            .setItems(labels) { _, which ->
+                val selected = entries[which]
+                AlertDialog.Builder(this)
+                    .setTitle(selected.fileName)
+                    .setMessage(selected.url)
+                    .setPositiveButton(text.get("download_start")) { _, _ -> startDownload(selected.url) }
+                    .setNeutralButton(text.get("copy_url")) { _, _ ->
+                        copyToClipboard("LUMINUS URL", selected.url)
+                    }
+                    .setNegativeButton(text.get("history_remove")) { _, _ ->
+                        val remaining = DownloadHistory.remove(entries, selected.url)
+                        prefs.edit()
+                            .putString(Preferences.KEY_DOWNLOAD_HISTORY, DownloadHistory.encode(remaining))
+                            .apply()
+                        Toast.makeText(this, text.get("history_removed"), Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+            .setNeutralButton(text.get("history_clear")) { _, _ ->
+                prefs.edit().remove(Preferences.KEY_DOWNLOAD_HISTORY).apply()
+                Toast.makeText(this, text.get("history_cleared"), Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(text.get("cancel"), null)
+            .show()
+    }
+
+    private fun pasteDownloadUrl() {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val pasted = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(this)?.toString()?.trim().orEmpty()
+        if (pasted.isBlank()) {
+            Toast.makeText(this, text.get("paste_empty"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!UrlImageDownloader.isSupportedImageUrl(pasted)) {
+            Toast.makeText(this, text.get("download_invalid_url"), Toast.LENGTH_LONG).show()
+            return
+        }
+        startDownload(pasted)
+    }
+
+    private fun copyToClipboard(label: String, value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        runCatching { clipboard.setPrimaryClip(ClipData.newPlainText(label, value)) }
+            .onSuccess { Toast.makeText(this, text.get("copied"), Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(this, text.get("command_error"), Toast.LENGTH_SHORT).show() }
+    }
+
+    private fun checkActiveDsu() {
+        if (!::cleanupCard.isInitialized) return
+        val canQuery = shizukuGranted || rootGranted
+        if (!canQuery) {
+            dsuPartitions = emptyList()
+            cleanupCard.visibility = View.GONE
+            return
+        }
+        worker.execute {
+            val output = when {
+                shizukuGranted -> ShizukuExecutor.run(CleanupCommand.listShizuku).getOrNull()
+                else -> runCatching {
+                    val process = ProcessBuilder(*CleanupCommand.listRoot)
+                        .redirectErrorStream(true)
+                        .start()
+                    val completed = process.waitFor(15, TimeUnit.SECONDS)
+                    if (!completed) {
+                        process.destroyForcibly()
+                        null
+                    } else {
+                        process.inputStream.bufferedReader().use { it.readText() }
+                    }
+                }.getOrNull()
+            }
+            val partitions = CleanupCommand.parseDsuPartitions(output)
+            runOnUiThread {
+                if (!::cleanupCard.isInitialized) return@runOnUiThread
+                dsuPartitions = partitions
+                cleanupCard.visibility = if (partitions.isNotEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private fun confirmCleanupDsu() {
+        if (dsuPartitions.isEmpty()) return
+        if (!shizukuGranted && !rootGranted) {
+            Toast.makeText(this, text.get("cleanup_requires_privilege"), Toast.LENGTH_LONG).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(text.get("cleanup_confirm_title"))
+            .setMessage(text.get("cleanup_confirm_message").format(dsuPartitions.joinToString(", ")))
+            .setNegativeButton(text.get("cancel"), null)
+            .setPositiveButton(text.get("continue")) { _, _ -> cleanupDsu() }
+            .show()
+    }
+
+    private fun cleanupDsu() {
+        progressStatus.text = text.get("cleanup_running")
+        worker.execute {
+            val result = when {
+                shizukuGranted -> ShizukuExecutor.run(CleanupCommand.removeShizuku)
+                else -> runCatching {
+                    val process = ProcessBuilder(*CleanupCommand.removeRoot)
+                        .redirectErrorStream(true)
+                        .start()
+                    val completed = process.waitFor(60, TimeUnit.SECONDS)
+                    if (!completed) {
+                        process.destroyForcibly()
+                        error("Timed out")
+                    }
+                    val output = process.inputStream.bufferedReader().use { it.readText() }
+                    if (process.exitValue() != 0) error(output.ifBlank { "exit ${process.exitValue()}" })
+                    output
+                }
+            }
+            runOnUiThread {
+                result.onSuccess {
+                    progressStatus.text = text.get("cleanup_done")
+                    dsuPartitions = emptyList()
+                    if (::cleanupCard.isInitialized) cleanupCard.visibility = View.GONE
+                    postInstallCard.visibility = View.VISIBLE
+                    refreshDiagnostics()
+                }.onFailure {
+                    progressStatus.text = text.get("cleanup_error").format(it.message ?: "")
+                }
+            }
+        }
+    }
+
     private fun showSettings() {
+        val prefs = getSharedPreferences(Preferences.NAME, MODE_PRIVATE)
         val languages = arrayOf(
             text.get("language_auto"),
             text.get("language_pt"),
             text.get("language_en"),
             text.get("language_es"),
         )
-        val savedLanguage = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
-            .getString(KEY_LANGUAGE, AppLanguage.AUTO.preferenceValue)
+        val savedLanguage = prefs.getString(Preferences.KEY_LANGUAGE, AppLanguage.AUTO.preferenceValue)
         val selectedLanguage = when (savedLanguage) {
             AppLanguage.PORTUGUESE.preferenceValue -> 1
             AppLanguage.ENGLISH.preferenceValue -> 2
             AppLanguage.SPANISH.preferenceValue -> 3
             else -> 0
         }
+        val themes = arrayOf(
+            text.get("theme_system"),
+            text.get("theme_light"),
+            text.get("theme_dark"),
+        )
+        val selectedTheme = when (Preferences.resolveTheme(prefs.getString(Preferences.KEY_THEME, null))) {
+            AppTheme.LIGHT -> 1
+            AppTheme.DARK -> 2
+            AppTheme.SYSTEM -> 0
+        }
         AlertDialog.Builder(this)
-            .setTitle("${text.get("settings_title")} · ${text.get("language")}")
-            .setSingleChoiceItems(languages, selectedLanguage) { dialog, which ->
+            .setTitle(text.get("settings_title"))
+            .setSingleChoiceItems(languages, selectedLanguage) { _, which ->
                 val preference = when (which) {
                     1 -> AppLanguage.PORTUGUESE.preferenceValue
                     2 -> AppLanguage.ENGLISH.preferenceValue
                     3 -> AppLanguage.SPANISH.preferenceValue
                     else -> AppLanguage.AUTO.preferenceValue
                 }
-                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
-                    .putString(KEY_LANGUAGE, preference)
-                    .apply()
+                prefs.edit().putString(Preferences.KEY_LANGUAGE, preference).apply()
+            }
+            .setNeutralButton(text.get("theme_title")) { _, _ -> showThemeDialog() }
+            .setPositiveButton(text.get("continue")) { dialog, _ ->
+                dialog.dismiss()
+                recreate()
+            }
+            .setNegativeButton(text.get("cancel"), null)
+            .show()
+    }
+
+    private fun showThemeDialog() {
+        val prefs = getSharedPreferences(Preferences.NAME, MODE_PRIVATE)
+        val themes = arrayOf(
+            text.get("theme_system"),
+            text.get("theme_light"),
+            text.get("theme_dark"),
+        )
+        val selectedTheme = when (Preferences.resolveTheme(prefs.getString(Preferences.KEY_THEME, null))) {
+            AppTheme.LIGHT -> 1
+            AppTheme.DARK -> 2
+            AppTheme.SYSTEM -> 0
+        }
+        AlertDialog.Builder(this)
+            .setTitle(text.get("theme_title"))
+            .setSingleChoiceItems(themes, selectedTheme) { dialog, which ->
+                val preference = when (which) {
+                    1 -> AppTheme.LIGHT.preferenceValue
+                    2 -> AppTheme.DARK.preferenceValue
+                    else -> AppTheme.SYSTEM.preferenceValue
+                }
+                prefs.edit().putString(Preferences.KEY_THEME, preference).apply()
                 dialog.dismiss()
                 recreate()
             }
