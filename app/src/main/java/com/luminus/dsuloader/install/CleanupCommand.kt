@@ -24,7 +24,7 @@ object CleanupCommand {
     private const val LIST_COMMAND = "dmctl table dsu 2>/dev/null; getprop ro.gsi.dsu.installed 2>/dev/null; true"
 
     private const val REMOVE_COMMAND =
-        "for d in $(dmctl list dsu 2>/dev/null); do dmctl remove dsu/$d 2>/dev/null; done; " +
+        "for d in $(dmctl list dsu 2>/dev/null); do dmctl remove dsu/\$d 2>/dev/null; done; " +
             "settings put global development_settings_enabled 1; true"
 
     /**
